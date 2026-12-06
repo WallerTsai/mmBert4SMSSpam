@@ -1,0 +1,30 @@
+[project]
+name = "sms-spam-detection"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Waller Tsai", email = "wallertsai@gmail.com" }
+]
+requires-python = ">=3.15"
+dependencies = [
+    "accelerate>=1.16.0",
+    "datasets>=5.2.0",
+    "peft>=0.22.0",
+    "torch>=2.15.0",
+    "transformers>=5.26.0",
+]
+
+[project.scripts]
+sms-spam-detection = "sms_spam_detection:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+torch = { index = "pytorch" }
+
+[[tool.uv.index]]
+name = "pytorch"
+url = "https://download.pytorch.org/whl/cu132"
