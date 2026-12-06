@@ -1,7 +1,7 @@
 [project]
 name = "sms-spam-detection"
 version = "0.1.0"
-description = "Add your description here"
+description = "LoRA fine-tuning of mmBERT for binary SMS spam classification"
 readme = "README.md"
 authors = [
     { name = "Waller Tsai", email = "wallertsai@gmail.com" }
