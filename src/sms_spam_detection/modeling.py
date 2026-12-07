@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from peft import LoraConfig, TaskType, get_peft_model
 from transformers import ModernBertForSequenceClassification
@@ -12,6 +12,8 @@ class ModelConfig:
     lora_r: int = 8
     lora_alpha: int = 16
     lora_dropout: float = 0.0
+    id2label: dict[int, str] = field(default_factory=lambda: {0: "normal", 1: "spam"})
+    label2id: dict[str, int] = field(default_factory=lambda: {"normal": 0, "spam": 1})
 
 
 def build_mmbert(config: ModelConfig):
@@ -20,6 +22,8 @@ def build_mmbert(config: ModelConfig):
         local_files_only=True,
         attn_implementation=config.attn_implementation,
         num_labels=2,
+        id2label=config.id2label,
+        label2id=config.label2id,
         problem_type="single_label_classification",
         classifier_pooling=config.classifier_pooling,
     )
