@@ -1,7 +1,13 @@
-"""Read a CSV dataset and return its longest text by character count."""
+"""Load local CSV data and retrieve the character-longest text."""
 
 import csv
 from pathlib import Path
+
+from datasets import Dataset
+
+
+def load_sms_dataset(dataset: Path) -> Dataset:
+    return Dataset.from_csv(str(dataset), encoding="utf-8")
 
 
 def get_longest_text(dataset: Path, *, encoding: str = "utf-8") -> str:
