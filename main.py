@@ -13,8 +13,8 @@ from sms_spam_detection.data_pipeline.tokenization import build_tokenizer
 from sms_spam_detection.modeling import ModelConfig, build_mmbert
 from sms_spam_detection.training import build_trainer
 from sms_spam_detection.training_callbacks import (
+    ExperimentCallback,
     PerformanceCallback,
-    RuntimeCallback,
     TrainingLogCallback,
 )
 
@@ -92,7 +92,7 @@ def main() -> None:
     }
     session_id = uuid4().hex
     callbacks: list[TrainerCallback] = [
-        RuntimeCallback(metadata_path, session_id, experiment_config),
+        ExperimentCallback(metadata_path, experiment_config),
         TrainingLogCallback(metrics_path, session_id),
         PerformanceCallback(performance_path, session_id),
     ]
