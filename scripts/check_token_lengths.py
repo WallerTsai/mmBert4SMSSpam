@@ -1,5 +1,3 @@
-"""Check tokenization of the character-longest SMS without exposing its text."""
-
 import json
 
 from sms_spam_detection.data_pipeline.tokenization import (

@@ -1,5 +1,3 @@
-"""Load local CSV data and retrieve the character-longest text."""
-
 import csv
 from pathlib import Path
 

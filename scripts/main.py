@@ -1,5 +1,3 @@
-"""Run the dataset-to-logits experiment without training."""
-
 import argparse
 from pathlib import Path
 
@@ -23,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser()
     parser.add_argument(
         "--dataset", type=Path, default=ROOT / "datasets" / "dataset_01.csv"
     )

@@ -1,5 +1,3 @@
-"""Check classifier forward output without training or exposing dataset text."""
-
 import torch
 
 

@@ -1,5 +1,3 @@
-"""Prepare the CCS CSV without changing its source or inferring label meanings."""
-
 import argparse
 import csv
 import hashlib
@@ -102,7 +100,7 @@ def _clean_dataset(source: Path, output: Path, review: Path) -> dict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser()
     parser.add_argument("--source", type=Path, default=ROOT / "datasets/CCS data_3.csv")
     parser.add_argument("--output", type=Path, default=ROOT / "datasets/dataset_01.csv")
     parser.add_argument(

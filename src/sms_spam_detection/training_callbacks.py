@@ -1,5 +1,3 @@
-"""Persist experiment configuration, Trainer events, and session performance."""
-
 import json
 import platform
 from datetime import UTC, datetime
@@ -8,6 +6,7 @@ from pathlib import Path
 from time import perf_counter
 
 import torch
+from peft import PeftModel
 from transformers import TrainerCallback, TrainerState
 from transformers.trainer_utils import PREFIX_CHECKPOINT_DIR
 
@@ -41,10 +40,11 @@ class ExperimentCallback(TrainerCallback):
         model = kwargs["model"]
         peft_configs = {}
 
-        for adapter_name, adapter_config in model.peft_config.items():
-            config = adapter_config.to_dict()
-            config["target_modules"] = sorted(adapter_config.target_modules)
-            peft_configs[adapter_name] = config
+        if isinstance(model, PeftModel):
+            for adapter_name, adapter_config in model.peft_config.items():
+                config = adapter_config.to_dict()
+                config["target_modules"] = sorted(adapter_config.target_modules)
+                peft_configs[adapter_name] = config
 
         hardware = {
             "platform": platform.platform(),

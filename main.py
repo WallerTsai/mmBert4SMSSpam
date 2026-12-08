@@ -1,17 +1,16 @@
-"""Configure and start a local mmBERT LoRA training run."""
-
 import argparse
 from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
-from transformers import TrainerCallback, TrainingArguments, set_seed
+from transformers import TrainingArguments, set_seed
 
 from datasets import Dataset
 from sms_spam_detection.data_pipeline.splitting import split_dataset
 from sms_spam_detection.data_pipeline.tokenization import build_tokenizer
 from sms_spam_detection.modeling import (
     ModelConfig,
+    build_mmbert_sequence_classifier_for_head_only_training,
     build_mmbert_sequence_classifier_for_lora_training,
 )
 from sms_spam_detection.training import build_trainer
@@ -21,17 +20,37 @@ from sms_spam_detection.training_callbacks import (
     TrainingLogCallback,
 )
 
-ROOT = Path(__file__).resolve().parent
+MODEL_BUILDERS = {
+    "head-only": build_mmbert_sequence_classifier_for_head_only_training,
+    "lora": build_mmbert_sequence_classifier_for_lora_training,
+}
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--dataset", type=Path, default=ROOT / "datasets" / "dataset_01.csv"
+        "--dataset",
+        type=Path,
+        required=True,
+        help="Cleaned UTF-8 CSV with text and label columns (0=normal, 1=spam).",
     )
-    parser.add_argument("--model", type=Path, default=ROOT / "models" / "mmbert-small")
+    parser.add_argument(
+        "--model",
+        type=Path,
+        required=True,
+        help="Local directory containing the model and tokenizer files.",
+    )
+    parser.add_argument(
+        "--training-mode",
+        choices=MODEL_BUILDERS,
+        required=True,
+        help="Train only the full classification head, or LoRA plus the full head.",
+    )
     parser.add_argument("--run-dir", type=Path, required=True)
-    parser.add_argument("--resume-from-checkpoint", type=Path)
+    parser.add_argument(
+        "--resume-from-checkpoint",
+        help="Resume with the original run directory and training mode.",
+    )
     parser.add_argument("--seed", type=int, default=1024)
     parser.add_argument("--epochs", type=float, default=3.0)
     parser.add_argument("--batch-size", type=int, default=8)
@@ -39,29 +58,32 @@ def main() -> None:
     parser.add_argument("--learning-rate", type=float, default=5e-5)
     parser.add_argument("--weight-decay", type=float, default=0.0)
     parser.add_argument("--logging-steps", type=int, default=500)
-    options = parser.parse_args()
+    args = parser.parse_args()
 
-    # Keep all experiment paths and training policy in this entry point.
-    run_dir = options.run_dir.resolve()
+    run_dir = args.run_dir.resolve()
     metadata_path = run_dir / "metadata.json"
-    metrics_path = run_dir / "metrics.jsonl"
-    performance_path = run_dir / "performance.jsonl"
-    checkpoint_dir = run_dir / "checkpoints"
-    if metadata_path.exists() and options.resume_from_checkpoint is None:
+    if metadata_path.exists() and args.resume_from_checkpoint is None:
         parser.error(
             "Run metadata already exists; choose a new --run-dir or resume explicitly"
         )
 
+    set_seed(args.seed)
+    dataset = Dataset.from_csv(str(args.dataset), encoding="utf-8")
+    splits = split_dataset(dataset, seed=args.seed)
+    model_config = ModelConfig(model_path=str(args.model.resolve()))
+    tokenizer = build_tokenizer(model_config.model_path)
+    model = MODEL_BUILDERS[args.training_mode](model_config)
+
     training_args = TrainingArguments(
-        output_dir=str(checkpoint_dir),
-        num_train_epochs=options.epochs,
-        per_device_train_batch_size=options.batch_size,
-        per_device_eval_batch_size=options.eval_batch_size,
-        learning_rate=options.learning_rate,
-        weight_decay=options.weight_decay,
-        seed=options.seed,
+        output_dir=str(run_dir / "checkpoints"),
+        num_train_epochs=args.epochs,
+        per_device_train_batch_size=args.batch_size,
+        per_device_eval_batch_size=args.eval_batch_size,
+        learning_rate=args.learning_rate,
+        weight_decay=args.weight_decay,
+        seed=args.seed,
         logging_strategy="steps",
-        logging_steps=options.logging_steps,
+        logging_steps=args.logging_steps,
         logging_first_step=True,
         logging_nan_inf_filter=False,
         eval_strategy="epoch",
@@ -73,15 +95,10 @@ def main() -> None:
         greater_is_better=False,
         report_to="none",
     )
-    set_seed(options.seed)
-    dataset = Dataset.from_csv(str(options.dataset), encoding="utf-8")
-    splits = split_dataset(dataset, seed=options.seed)
-    tokenizer = build_tokenizer(str(options.model))
-    model_config = ModelConfig(model_path=str(options.model))
-    model = build_mmbert_sequence_classifier_for_lora_training(model_config)
     experiment_config = {
-        "model": asdict(model_config),
-        "dataset_path": str(options.dataset.resolve()),
+        "training_mode": args.training_mode,
+        "model_config": asdict(model_config),
+        "dataset_path": str(args.dataset.resolve()),
         "datasets": {
             name: {"rows": len(part), "fingerprint": part._fingerprint}
             for name, part in splits.items()
@@ -94,23 +111,19 @@ def main() -> None:
         },
     }
     session_id = uuid4().hex
-    callbacks: list[TrainerCallback] = [
-        ExperimentCallback(metadata_path, experiment_config),
-        TrainingLogCallback(metrics_path, session_id),
-        PerformanceCallback(performance_path, session_id),
-    ]
     trainer = build_trainer(
         model=model,
         tokenizer=tokenizer,
         train_dataset=splits["train"],
         validation_dataset=splits["validation"],
         args=training_args,
-        callbacks=callbacks,
+        callbacks=[
+            ExperimentCallback(metadata_path, experiment_config),
+            TrainingLogCallback(run_dir / "metrics.jsonl", session_id),
+            PerformanceCallback(run_dir / "performance.jsonl", session_id),
+        ],
     )
-    checkpoint = options.resume_from_checkpoint
-    trainer.train(
-        resume_from_checkpoint=str(checkpoint) if checkpoint is not None else None
-    )
+    trainer.train(resume_from_checkpoint=args.resume_from_checkpoint)
 
 
 if __name__ == "__main__":
