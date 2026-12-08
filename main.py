@@ -10,7 +10,10 @@ from transformers import TrainerCallback, TrainingArguments, set_seed
 from datasets import Dataset
 from sms_spam_detection.data_pipeline.splitting import split_dataset
 from sms_spam_detection.data_pipeline.tokenization import build_tokenizer
-from sms_spam_detection.modeling import ModelConfig, build_mmbert
+from sms_spam_detection.modeling import (
+    ModelConfig,
+    build_mmbert_sequence_classifier_for_lora_training,
+)
 from sms_spam_detection.training import build_trainer
 from sms_spam_detection.training_callbacks import (
     ExperimentCallback,
@@ -75,7 +78,7 @@ def main() -> None:
     splits = split_dataset(dataset, seed=options.seed)
     tokenizer = build_tokenizer(str(options.model))
     model_config = ModelConfig(model_path=str(options.model))
-    model = build_mmbert(model_config)
+    model = build_mmbert_sequence_classifier_for_lora_training(model_config)
     experiment_config = {
         "model": asdict(model_config),
         "dataset_path": str(options.dataset.resolve()),

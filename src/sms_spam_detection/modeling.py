@@ -16,7 +16,8 @@ class ModelConfig:
     label2id: dict[str, int] = field(default_factory=lambda: {"normal": 0, "spam": 1})
 
 
-def build_mmbert(config: ModelConfig):
+def build_mmbert_sequence_classifier(config: ModelConfig):
+    """Load the local pretrained sequence classifier without LoRA."""
     model = ModernBertForSequenceClassification.from_pretrained(
         config.model_path,
         local_files_only=True,
@@ -27,6 +28,22 @@ def build_mmbert(config: ModelConfig):
         problem_type="single_label_classification",
         classifier_pooling=config.classifier_pooling,
     )
+    model.config.architectures = [model.__class__.__name__]
+    return model
+
+
+def build_mmbert_sequence_classifier_for_head_only_training(config: ModelConfig):
+    """Build a classifier with only head and classifier parameters trainable."""
+    model = build_mmbert_sequence_classifier(config)
+    model.requires_grad_(False)
+    model.head.requires_grad_(True)
+    model.classifier.requires_grad_(True)
+    return model
+
+
+def build_mmbert_sequence_classifier_for_lora_training(config: ModelConfig):
+    """Build the sequence classifier with LoRA and a trainable full head."""
+    model = build_mmbert_sequence_classifier(config)
     lora_config = LoraConfig(
         task_type=TaskType.SEQ_CLS,
         r=config.lora_r,

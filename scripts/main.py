@@ -14,7 +14,10 @@ from sms_spam_detection.data_pipeline.tokenization import (
     build_tokenizer,
     tokenize_texts,
 )
-from sms_spam_detection.modeling import ModelConfig, build_mmbert
+from sms_spam_detection.modeling import (
+    ModelConfig,
+    build_mmbert_sequence_classifier_for_lora_training,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -55,7 +58,7 @@ def main() -> None:
 
     torch.manual_seed(args.seed)
     model_config = ModelConfig(model_path=str(args.model))
-    model = build_mmbert(model_config)
+    model = build_mmbert_sequence_classifier_for_lora_training(model_config)
     check_model_forward(model, inputs)
 
 
