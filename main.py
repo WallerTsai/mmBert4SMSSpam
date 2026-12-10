@@ -8,6 +8,11 @@ from uuid import uuid4
 from transformers import TrainerCallback, TrainingArguments, set_seed
 
 from datasets import Dataset, DatasetDict
+from sms_spam_detection.callback import (
+    ExperimentCallback,
+    PerformanceCallback,
+    TrainingLogCallback,
+)
 from sms_spam_detection.data_pipeline.splitting import split_dataset
 from sms_spam_detection.data_pipeline.tokenization import build_tokenizer
 from sms_spam_detection.modeling import (
@@ -17,11 +22,6 @@ from sms_spam_detection.modeling import (
 )
 from sms_spam_detection.optimizing import OptimizerConfig
 from sms_spam_detection.training import TrainingConfig, build_trainer
-from sms_spam_detection.training_callbacks import (
-    ExperimentCallback,
-    PerformanceCallback,
-    TrainingLogCallback,
-)
 
 MODEL_BUILDERS = {
     "head-only": build_mmbert_sequence_classifier_for_head_only_training,
