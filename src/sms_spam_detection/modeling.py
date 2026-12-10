@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from typing import Literal
 
 from peft import LoraConfig, TaskType, get_peft_model
 from transformers import ModernBertForSequenceClassification
@@ -6,14 +7,21 @@ from transformers import ModernBertForSequenceClassification
 
 @dataclass
 class ModelConfig:
+    # Backbone loading
     model_path: str
     attn_implementation: str = "sdpa"
+
+    # Classification
     classifier_pooling: str = "mean"
+    id2label: dict[int, str] = field(default_factory=lambda: {0: "normal", 1: "spam"})
+    label2id: dict[str, int] = field(default_factory=lambda: {"normal": 0, "spam": 1})
+
+    # LoRA adaptation
+    lora_target_modules: list[str] = field(default_factory=lambda: ["attn.Wqkv"])
     lora_r: int = 8
     lora_alpha: int = 16
     lora_dropout: float = 0.0
-    id2label: dict[int, str] = field(default_factory=lambda: {0: "normal", 1: "spam"})
-    label2id: dict[str, int] = field(default_factory=lambda: {"normal": 0, "spam": 1})
+    lora_bias: Literal["none", "all", "lora_only"] = "none"
 
 
 def build_mmbert_sequence_classifier(config: ModelConfig):
@@ -49,8 +57,8 @@ def build_mmbert_sequence_classifier_for_lora_training(config: ModelConfig):
         r=config.lora_r,
         lora_alpha=config.lora_alpha,
         lora_dropout=config.lora_dropout,
-        target_modules=["attn.Wqkv"],
-        bias="none",
+        target_modules=config.lora_target_modules,
+        bias=config.lora_bias,
         modules_to_save=["head", "classifier"],
     )
 
