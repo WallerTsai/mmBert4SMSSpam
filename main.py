@@ -1,11 +1,13 @@
 import argparse
+from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
+from typing import TypedDict
 from uuid import uuid4
 
-from transformers import TrainingArguments, set_seed
+from transformers import TrainerCallback, TrainingArguments, set_seed
 
-from datasets import Dataset
+from datasets import Dataset, DatasetDict
 from sms_spam_detection.data_pipeline.splitting import split_dataset
 from sms_spam_detection.data_pipeline.tokenization import build_tokenizer
 from sms_spam_detection.modeling import (
@@ -27,74 +29,123 @@ MODEL_BUILDERS = {
 }
 
 
-def main() -> None:
-    optimizer_config = OptimizerConfig()
-    training_config = TrainingConfig()
-    parser = argparse.ArgumentParser()
+class _ExperimentPreset(TypedDict):
+    training_mode: str
+    dataset: Path
+    model_config: ModelConfig
+    optimizer_config: OptimizerConfig
+    training_config: TrainingConfig
+
+
+EXPERIMENT_PRESETS: dict[str, _ExperimentPreset] = {
+    "lora": {
+        "training_mode": "lora",
+        "dataset": Path("datasets/dataset_01.csv"),
+        "model_config": ModelConfig(model_path="models/mmbert-small"),
+        "optimizer_config": OptimizerConfig(),
+        "training_config": TrainingConfig(),
+    },
+    "head-only": {
+        "training_mode": "head-only",
+        "dataset": Path("datasets/dataset_01.csv"),
+        "model_config": ModelConfig(model_path="models/mmbert-small"),
+        "optimizer_config": OptimizerConfig(),
+        "training_config": TrainingConfig(),
+    },
+}
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    # Omitted CLI options must not overwrite preset values.
+    parser = argparse.ArgumentParser(argument_default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--preset",
+        choices=EXPERIMENT_PRESETS,
+        default="lora",
+        help="Experiment preset to use before applying CLI overrides.",
+    )
     parser.add_argument(
         "--dataset",
         type=Path,
-        required=True,
         help="Cleaned UTF-8 CSV with text and label columns (0=normal, 1=spam).",
     )
     parser.add_argument(
         "--model",
         type=Path,
-        required=True,
         help="Local directory containing the model and tokenizer files.",
     )
     parser.add_argument(
         "--training-mode",
         choices=MODEL_BUILDERS,
-        required=True,
         help="Train only the full classification head, or LoRA plus the full head.",
     )
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument(
         "--resume-from-checkpoint",
+        default=None,
         help="Resume with the original run directory and training mode.",
     )
-    parser.add_argument("--seed", type=int, default=training_config.seed)
-    parser.add_argument("--epochs", type=float, default=training_config.num_train_epochs)
-    parser.add_argument(
-        "--batch-size", type=int, default=training_config.per_device_train_batch_size
-    )
-    parser.add_argument(
-        "--eval-batch-size", type=int, default=training_config.per_device_eval_batch_size
-    )
-    parser.add_argument(
-        "--learning-rate", type=float, default=optimizer_config.learning_rate
-    )
-    parser.add_argument(
-        "--weight-decay", type=float, default=optimizer_config.weight_decay
-    )
-    parser.add_argument(
-        "--logging-steps", type=int, default=training_config.logging_steps
-    )
-    args = parser.parse_args()
-    training_config.seed = args.seed
-    training_config.num_train_epochs = args.epochs
-    training_config.per_device_train_batch_size = args.batch_size
-    training_config.per_device_eval_batch_size = args.eval_batch_size
-    training_config.logging_steps = args.logging_steps
-    optimizer_config.learning_rate = args.learning_rate
-    optimizer_config.weight_decay = args.weight_decay
-
-    run_dir = args.run_dir.resolve()
-    metadata_path = run_dir / "metadata.json"
-    if metadata_path.exists() and args.resume_from_checkpoint is None:
+    parser.add_argument("--seed", type=int)
+    parser.add_argument("--epochs", type=float)
+    parser.add_argument("--batch-size", type=int)
+    parser.add_argument("--eval-batch-size", type=int)
+    parser.add_argument("--learning-rate", type=float)
+    parser.add_argument("--weight-decay", type=float)
+    parser.add_argument("--optim", help="TrainingArguments.optim identifier.")
+    parser.add_argument("--logging-steps", type=int)
+    args = parser.parse_args(argv)
+    if (
+        (args.run_dir / "metadata.json").exists()
+        and args.resume_from_checkpoint is None
+    ):
         parser.error(
             "Run metadata already exists; choose a new --run-dir or resume explicitly"
         )
+    return args
 
-    set_seed(training_config.seed)
-    dataset = Dataset.from_csv(str(args.dataset), encoding="utf-8")
-    splits = split_dataset(dataset, seed=training_config.seed)
-    model_config = ModelConfig(model_path=str(args.model.resolve()))
-    tokenizer = build_tokenizer(model_config.model_path)
-    model = MODEL_BUILDERS[args.training_mode](model_config)
 
-    training_args = TrainingArguments(
+def _resolve_configs(
+    args: argparse.Namespace,
+) -> tuple[ModelConfig, OptimizerConfig, TrainingConfig]:
+    """Apply CLI overrides to fresh preset configs and fill runtime defaults."""
+    preset = deepcopy(EXPERIMENT_PRESETS[args.preset])
+    model_config = preset["model_config"]
+    optimizer_config = preset["optimizer_config"]
+    training_config = preset["training_config"]
+
+    args.dataset = getattr(args, "dataset", preset["dataset"])
+    args.training_mode = getattr(args, "training_mode", preset["training_mode"])
+    args.model = getattr(args, "model", Path(model_config.model_path))
+    model_config.model_path = str(args.model.resolve())
+    training_config.seed = getattr(args, "seed", training_config.seed)
+    training_config.num_train_epochs = getattr(
+        args, "epochs", training_config.num_train_epochs
+    )
+    training_config.per_device_train_batch_size = getattr(
+        args, "batch_size", training_config.per_device_train_batch_size
+    )
+    training_config.per_device_eval_batch_size = getattr(
+        args, "eval_batch_size", training_config.per_device_eval_batch_size
+    )
+    training_config.logging_steps = getattr(
+        args, "logging_steps", training_config.logging_steps
+    )
+    optimizer_config.optim = getattr(args, "optim", optimizer_config.optim)
+    optimizer_config.learning_rate = getattr(
+        args, "learning_rate", optimizer_config.learning_rate
+    )
+    optimizer_config.weight_decay = getattr(
+        args, "weight_decay", optimizer_config.weight_decay
+    )
+    return model_config, optimizer_config, training_config
+
+
+def _build_training_arguments(
+    run_dir: Path,
+    optimizer_config: OptimizerConfig,
+    training_config: TrainingConfig,
+) -> TrainingArguments:
+    return TrainingArguments(
         output_dir=str(run_dir / "checkpoints"),
         num_train_epochs=training_config.num_train_epochs,
         per_device_train_batch_size=training_config.per_device_train_batch_size,
@@ -119,7 +170,17 @@ def main() -> None:
         logging_nan_inf_filter=training_config.logging_nan_inf_filter,
         report_to=training_config.report_to,
     )
+
+
+def _build_callbacks(
+    run_dir: Path,
+    args: argparse.Namespace,
+    model_config: ModelConfig,
+    splits: DatasetDict,
+    tokenizer,
+) -> list[TrainerCallback]:
     experiment_config = {
+        "preset": args.preset,
         "training_mode": args.training_mode,
         "model_config": asdict(model_config),
         "dataset_path": str(args.dataset.resolve()),
@@ -135,17 +196,34 @@ def main() -> None:
         },
     }
     session_id = uuid4().hex
+    return [
+        ExperimentCallback(run_dir / "metadata.json", experiment_config),
+        TrainingLogCallback(run_dir / "metrics.jsonl", session_id),
+        PerformanceCallback(run_dir / "performance.jsonl", session_id),
+    ]
+
+
+def main() -> None:
+    args = _parse_args()
+    model_config, optimizer_config, training_config = _resolve_configs(args)
+    run_dir = args.run_dir.resolve()
+
+    set_seed(training_config.seed)
+    dataset = Dataset.from_csv(str(args.dataset), encoding="utf-8")
+    splits = split_dataset(dataset, seed=training_config.seed)
+
+    tokenizer = build_tokenizer(model_config.model_path)
+    model = MODEL_BUILDERS[args.training_mode](model_config)
+
+    training_args = _build_training_arguments(run_dir, optimizer_config, training_config)
+    callbacks = _build_callbacks(run_dir, args, model_config, splits, tokenizer)
     trainer = build_trainer(
         model=model,
         tokenizer=tokenizer,
         train_dataset=splits["train"],
         validation_dataset=splits["validation"],
         args=training_args,
-        callbacks=[
-            ExperimentCallback(metadata_path, experiment_config),
-            TrainingLogCallback(run_dir / "metrics.jsonl", session_id),
-            PerformanceCallback(run_dir / "performance.jsonl", session_id),
-        ],
+        callbacks=callbacks,
     )
     trainer.train(resume_from_checkpoint=args.resume_from_checkpoint)
 
