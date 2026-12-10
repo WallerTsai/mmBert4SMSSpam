@@ -14,7 +14,7 @@ from sms_spam_detection.modeling import (
     build_mmbert_sequence_classifier_for_lora_training,
 )
 from sms_spam_detection.optimizing import OptimizerConfig
-from sms_spam_detection.training import build_trainer
+from sms_spam_detection.training import TrainingConfig, build_trainer
 from sms_spam_detection.training_callbacks import (
     ExperimentCallback,
     PerformanceCallback,
@@ -29,6 +29,7 @@ MODEL_BUILDERS = {
 
 def main() -> None:
     optimizer_config = OptimizerConfig()
+    training_config = TrainingConfig()
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--dataset",
@@ -53,18 +54,29 @@ def main() -> None:
         "--resume-from-checkpoint",
         help="Resume with the original run directory and training mode.",
     )
-    parser.add_argument("--seed", type=int, default=1024)
-    parser.add_argument("--epochs", type=float, default=3.0)
-    parser.add_argument("--batch-size", type=int, default=8)
-    parser.add_argument("--eval-batch-size", type=int, default=8)
+    parser.add_argument("--seed", type=int, default=training_config.seed)
+    parser.add_argument("--epochs", type=float, default=training_config.num_train_epochs)
+    parser.add_argument(
+        "--batch-size", type=int, default=training_config.per_device_train_batch_size
+    )
+    parser.add_argument(
+        "--eval-batch-size", type=int, default=training_config.per_device_eval_batch_size
+    )
     parser.add_argument(
         "--learning-rate", type=float, default=optimizer_config.learning_rate
     )
     parser.add_argument(
         "--weight-decay", type=float, default=optimizer_config.weight_decay
     )
-    parser.add_argument("--logging-steps", type=int, default=500)
+    parser.add_argument(
+        "--logging-steps", type=int, default=training_config.logging_steps
+    )
     args = parser.parse_args()
+    training_config.seed = args.seed
+    training_config.num_train_epochs = args.epochs
+    training_config.per_device_train_batch_size = args.batch_size
+    training_config.per_device_eval_batch_size = args.eval_batch_size
+    training_config.logging_steps = args.logging_steps
     optimizer_config.learning_rate = args.learning_rate
     optimizer_config.weight_decay = args.weight_decay
 
@@ -75,37 +87,37 @@ def main() -> None:
             "Run metadata already exists; choose a new --run-dir or resume explicitly"
         )
 
-    set_seed(args.seed)
+    set_seed(training_config.seed)
     dataset = Dataset.from_csv(str(args.dataset), encoding="utf-8")
-    splits = split_dataset(dataset, seed=args.seed)
+    splits = split_dataset(dataset, seed=training_config.seed)
     model_config = ModelConfig(model_path=str(args.model.resolve()))
     tokenizer = build_tokenizer(model_config.model_path)
     model = MODEL_BUILDERS[args.training_mode](model_config)
 
     training_args = TrainingArguments(
         output_dir=str(run_dir / "checkpoints"),
-        num_train_epochs=args.epochs,
-        per_device_train_batch_size=args.batch_size,
-        per_device_eval_batch_size=args.eval_batch_size,
+        num_train_epochs=training_config.num_train_epochs,
+        per_device_train_batch_size=training_config.per_device_train_batch_size,
+        per_device_eval_batch_size=training_config.per_device_eval_batch_size,
         optim=optimizer_config.optim,
         learning_rate=optimizer_config.learning_rate,
         weight_decay=optimizer_config.weight_decay,
         adam_beta1=optimizer_config.adam_beta1,
         adam_beta2=optimizer_config.adam_beta2,
         adam_epsilon=optimizer_config.adam_epsilon,
-        seed=args.seed,
-        logging_strategy="steps",
-        logging_steps=args.logging_steps,
-        logging_first_step=True,
-        logging_nan_inf_filter=False,
-        eval_strategy="epoch",
-        save_strategy="epoch",
-        save_total_limit=None,
-        save_only_model=False,
-        load_best_model_at_end=True,
-        metric_for_best_model="eval_loss",
-        greater_is_better=False,
-        report_to="none",
+        seed=training_config.seed,
+        eval_strategy=training_config.eval_strategy,
+        load_best_model_at_end=training_config.load_best_model_at_end,
+        metric_for_best_model=training_config.metric_for_best_model,
+        greater_is_better=training_config.greater_is_better,
+        save_strategy=training_config.save_strategy,
+        save_total_limit=training_config.save_total_limit,
+        save_only_model=training_config.save_only_model,
+        logging_strategy=training_config.logging_strategy,
+        logging_steps=training_config.logging_steps,
+        logging_first_step=training_config.logging_first_step,
+        logging_nan_inf_filter=training_config.logging_nan_inf_filter,
+        report_to=training_config.report_to,
     )
     experiment_config = {
         "training_mode": args.training_mode,
