@@ -13,6 +13,7 @@ from sms_spam_detection.modeling import (
     build_mmbert_sequence_classifier_for_head_only_training,
     build_mmbert_sequence_classifier_for_lora_training,
 )
+from sms_spam_detection.optimizing import OptimizerConfig
 from sms_spam_detection.training import build_trainer
 from sms_spam_detection.training_callbacks import (
     ExperimentCallback,
@@ -27,6 +28,7 @@ MODEL_BUILDERS = {
 
 
 def main() -> None:
+    optimizer_config = OptimizerConfig()
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--dataset",
@@ -55,10 +57,16 @@ def main() -> None:
     parser.add_argument("--epochs", type=float, default=3.0)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--eval-batch-size", type=int, default=8)
-    parser.add_argument("--learning-rate", type=float, default=5e-5)
-    parser.add_argument("--weight-decay", type=float, default=0.0)
+    parser.add_argument(
+        "--learning-rate", type=float, default=optimizer_config.learning_rate
+    )
+    parser.add_argument(
+        "--weight-decay", type=float, default=optimizer_config.weight_decay
+    )
     parser.add_argument("--logging-steps", type=int, default=500)
     args = parser.parse_args()
+    optimizer_config.learning_rate = args.learning_rate
+    optimizer_config.weight_decay = args.weight_decay
 
     run_dir = args.run_dir.resolve()
     metadata_path = run_dir / "metadata.json"
@@ -79,8 +87,12 @@ def main() -> None:
         num_train_epochs=args.epochs,
         per_device_train_batch_size=args.batch_size,
         per_device_eval_batch_size=args.eval_batch_size,
-        learning_rate=args.learning_rate,
-        weight_decay=args.weight_decay,
+        optim=optimizer_config.optim,
+        learning_rate=optimizer_config.learning_rate,
+        weight_decay=optimizer_config.weight_decay,
+        adam_beta1=optimizer_config.adam_beta1,
+        adam_beta2=optimizer_config.adam_beta2,
+        adam_epsilon=optimizer_config.adam_epsilon,
         seed=args.seed,
         logging_strategy="steps",
         logging_steps=args.logging_steps,
