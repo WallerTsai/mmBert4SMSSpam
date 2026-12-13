@@ -167,11 +167,6 @@ class TrainingObserver(TrainerCallback):
         **kwargs: Any,
     ) -> None:
         end = perf_counter_ns()
-        assert (
-            self.loss is not None
-            and self.tokens is not None
-            and self.grad_norm is not None
-        )
         device = self.loss.device
         allocated = reserved = None
         if device.type == "cuda":

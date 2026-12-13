@@ -1,6 +1,5 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import cast
 
 import torch
 from peft.tuners.lora import Linear as LoraLinear
@@ -12,8 +11,8 @@ def _norm(value: torch.Tensor) -> torch.Tensor:
 
 
 def _delta_norm(layer: LoraLinear, adapter: str) -> torch.Tensor:
-    a = cast(torch.Tensor, layer.lora_A[adapter].weight)
-    b = cast(torch.Tensor, layer.lora_B[adapter].weight)
+    a = layer.lora_A[adapter].weight
+    b = layer.lora_B[adapter].weight
     with torch.autocast(a.device.type, enabled=False):
         if a.dtype in (torch.float16, torch.bfloat16):
             a, b = a.float(), b.float()

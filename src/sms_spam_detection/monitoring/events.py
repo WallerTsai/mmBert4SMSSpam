@@ -1,8 +1,6 @@
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from .hardware import Hardware
+from .hardware import Hardware
 
 
 @dataclass(frozen=True, slots=True)

@@ -54,24 +54,15 @@ def build_trainer(
     eval_dataset = tokenize_dataset(validation_dataset, tokenizer)
     collator = DataCollatorWithPadding(tokenizer=tokenizer, return_tensors="pt")
 
+    options = {
+        "model": model,
+        "args": args,
+        "train_dataset": train_dataset,
+        "eval_dataset": eval_dataset,
+        "data_collator": collator,
+        "processing_class": tokenizer,
+        "callbacks": callbacks,
+    }
     if observer is None:
-        return Trainer(
-            model=model,
-            args=args,
-            train_dataset=train_dataset,
-            eval_dataset=eval_dataset,
-            data_collator=collator,
-            processing_class=tokenizer,
-            callbacks=callbacks,
-        )
-    else:
-        return ObservedTrainer(
-            observer=observer,
-            model=model,
-            args=args,
-            train_dataset=train_dataset,
-            eval_dataset=eval_dataset,
-            data_collator=collator,
-            processing_class=tokenizer,
-            callbacks=callbacks,
-        )
+        return Trainer(**options)
+    return ObservedTrainer(observer=observer, **options)
