@@ -13,7 +13,6 @@ from time import monotonic, perf_counter_ns
 from .config import MonitorConfig
 from .events import Observation, Snapshot
 from .hardware import hardware_sampler
-from .storage import recording
 
 type Publish = Callable[[Observation], None]
 
@@ -41,6 +40,8 @@ def _run(
     queue: Queue,
     ready: Connection,
 ) -> None:
+    from .storage import recording
+
     stop = Event()
     parent = mp.parent_process()
     with (
@@ -74,7 +75,7 @@ def _run(
                             ready.send(True)
                             ready.close()
                 if pending >= config.commit_rows or monotonic() >= deadline:
-                    store.db.commit()
+                    store.commit()
                     pending = 0
                     deadline = monotonic() + config.commit_seconds
         finally:
