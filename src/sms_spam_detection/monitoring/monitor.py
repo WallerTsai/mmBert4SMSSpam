@@ -1,6 +1,6 @@
 import multiprocessing as mp
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from multiprocessing.connection import Connection
@@ -83,7 +83,7 @@ def _run(
 
 
 @contextmanager
-def monitoring(path: Path, session: str, config: MonitorConfig) -> Iterator[Publish]:
+def monitoring(path: Path, session: str, config: MonitorConfig) -> Generator[Publish]:
     """Start sampling before training. A sustained backlog or writer failure is fatal."""
     context = mp.get_context("spawn")
     queue = context.Queue(config.queue_capacity)

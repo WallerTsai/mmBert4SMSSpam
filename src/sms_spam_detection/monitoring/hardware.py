@@ -1,5 +1,5 @@
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -30,9 +30,6 @@ class Hardware:
     gpu_throttled: bool | None = None
 
 
-type _GpuReader = Callable[[], dict[str, Any]]
-
-
 def _query[T](error: type[Exception], fn: Callable[..., T], *args: Any) -> T | None:
     try:
         return fn(*args)
@@ -40,42 +37,48 @@ def _query[T](error: type[Exception], fn: Callable[..., T], *args: Any) -> T | N
         return None
 
 
-def _nvidia(device: str, stack: ExitStack) -> _GpuReader:
-    import pynvml as nv
+class NvidiaCollector:
+    def __init__(self, device: str, stack: ExitStack) -> None:
+        import pynvml as nv
 
-    try:
-        nv.nvmlInit()
-        stack.callback(nv.nvmlShutdown)
-        if device.isdecimal():
-            handle = nv.nvmlDeviceGetHandleByIndex(int(device))
-        else:
-            uuid = device if device.startswith(("GPU-", "MIG-")) else f"GPU-{device}"
-            handle = nv.nvmlDeviceGetHandleByUUID(uuid)
-    except nv.NVMLError as exc:
-        raise OSError(str(exc)) from exc
+        self.nv = nv
+        try:
+            nv.nvmlInit()
+            stack.callback(nv.nvmlShutdown)
+            if device.isdecimal():
+                self.handle = nv.nvmlDeviceGetHandleByIndex(int(device))
+            else:
+                uuid = (
+                    device if device.startswith(("GPU-", "MIG-")) else f"GPU-{device}"
+                )
+                self.handle = nv.nvmlDeviceGetHandleByUUID(uuid)
+        except nv.NVMLError as exc:
+            raise OSError(str(exc)) from exc
+        self.device_id = self._get(nv.nvmlDeviceGetUUID) or device
 
-    def get[T](fn: Callable[..., T], *args: int) -> T | None:
-        return _query(nv.NVMLError, fn, handle, *args)
+    def _get[T](self, fn: Callable[..., T], *args: int) -> T | None:
+        return _query(self.nv.NVMLError, fn, self.handle, *args)
 
-    device_id = get(nv.nvmlDeviceGetUUID) or device
-
-    def sample() -> dict[str, Any]:
-        usage = get(nv.nvmlDeviceGetUtilizationRates)
-        memory = get(nv.nvmlDeviceGetMemoryInfo)
-        power = get(nv.nvmlDeviceGetPowerUsage)
-        limit = get(nv.nvmlDeviceGetEnforcedPowerLimit)
-        events = get(nv.nvmlDeviceGetCurrentClocksEventReasons)
+    def sample(self) -> dict[str, Any]:
+        nv = self.nv
+        usage = self._get(nv.nvmlDeviceGetUtilizationRates)
+        memory = self._get(nv.nvmlDeviceGetMemoryInfo)
+        power = self._get(nv.nvmlDeviceGetPowerUsage)
+        limit = self._get(nv.nvmlDeviceGetEnforcedPowerLimit)
+        events = self._get(nv.nvmlDeviceGetCurrentClocksEventReasons)
         return {
-            "gpu_device_id": f"nvidia:{device_id}",
+            "gpu_device_id": f"nvidia:{self.device_id}",
             "gpu_utilization_percent": usage.gpu if usage is not None else None,
             "gpu_memory_used_bytes": memory.used if memory is not None else None,
             "gpu_power_w": power / 1000 if power is not None else None,
             "gpu_power_limit_w": limit / 1000 if limit is not None else None,
-            "gpu_core_clock_mhz": get(
+            "gpu_core_clock_mhz": self._get(
                 nv.nvmlDeviceGetClockInfo, nv.NVML_CLOCK_GRAPHICS
             ),
-            "gpu_memory_clock_mhz": get(nv.nvmlDeviceGetClockInfo, nv.NVML_CLOCK_MEM),
-            "gpu_temperature_c": get(
+            "gpu_memory_clock_mhz": self._get(
+                nv.nvmlDeviceGetClockInfo, nv.NVML_CLOCK_MEM
+            ),
+            "gpu_temperature_c": self._get(
                 nv.nvmlDeviceGetTemperature, nv.NVML_TEMPERATURE_GPU
             ),
             "gpu_throttled": None
@@ -83,70 +86,75 @@ def _nvidia(device: str, stack: ExitStack) -> _GpuReader:
             else bool(events & ~nv.nvmlClocksEventReasonGpuIdle),
         }
 
-    return sample
 
+class AmdCollector:
+    def __init__(self, device: str, stack: ExitStack) -> None:
+        import amdsmi as smi
 
-def _amd(device: str, stack: ExitStack) -> _GpuReader:
-    import amdsmi as smi
+        self.smi = smi
+        try:
+            smi.amdsmi_init()
+            stack.callback(smi.amdsmi_shut_down)
+            self.handle = smi.amdsmi_get_processor_handles()[int(device)]
+        except (smi.AmdSmiLibraryException, IndexError) as exc:
+            raise OSError(str(exc)) from exc
+        self.device_id = self._get(smi.amdsmi_get_gpu_device_uuid) or device
 
-    try:
-        smi.amdsmi_init()
-        stack.callback(smi.amdsmi_shut_down)
-        handle = smi.amdsmi_get_processor_handles()[int(device)]
-    except (smi.AmdSmiLibraryException, IndexError) as exc:
-        raise OSError(str(exc)) from exc
+    def _get[T](self, fn: Callable[..., T], *args: Any) -> T | None:
+        return _query(self.smi.AmdSmiLibraryException, fn, self.handle, *args)
 
-    def get[T](fn: Callable[..., T], *args: Any) -> T | None:
-        return _query(smi.AmdSmiLibraryException, fn, handle, *args)
+    @staticmethod
+    def _metric(metrics: dict[str, Any], *keys: str) -> int | None:
+        # AMD SMI returns the string "N/A" for unsupported metrics.
+        for key in keys:
+            value = metrics.get(key)
+            if isinstance(value, int):
+                return value
+        return None
 
-    device_id = get(smi.amdsmi_get_gpu_device_uuid) or device
-
-    def sample() -> dict[str, Any]:
-        metrics = get(smi.amdsmi_get_gpu_metrics_info) or {}
-        power = get(smi.amdsmi_get_power_info) or {}
+    def sample(self) -> dict[str, Any]:
+        smi = self.smi
+        metrics = self._get(smi.amdsmi_get_gpu_metrics_info) or {}
+        power = self._get(smi.amdsmi_get_power_info) or {}
         limit = power.get("power_limit")
-
-        def metric(*keys: str) -> int | None:
-            # AMD SMI returns the string "N/A" for unsupported metrics.
-            for key in keys:
-                value = metrics.get(key)
-                if isinstance(value, int):
-                    return value
-            return None
-
-        throttled = metric("throttle_status", "indep_throttle_status")
+        throttled = self._metric(metrics, "throttle_status", "indep_throttle_status")
         return {
-            "gpu_device_id": f"amd:{device_id}",
-            "gpu_utilization_percent": metric("average_gfx_activity"),
-            "gpu_memory_used_bytes": get(
+            "gpu_device_id": f"amd:{self.device_id}",
+            "gpu_utilization_percent": self._metric(metrics, "average_gfx_activity"),
+            "gpu_memory_used_bytes": self._get(
                 smi.amdsmi_get_gpu_memory_usage, smi.AmdSmiMemoryType.VRAM
             ),
-            "gpu_power_w": metric("current_socket_power", "average_socket_power"),
+            "gpu_power_w": self._metric(
+                metrics, "current_socket_power", "average_socket_power"
+            ),
             "gpu_power_limit_w": limit / 1_000_000 if isinstance(limit, int) else None,
-            "gpu_core_clock_mhz": metric("current_gfxclk", "average_gfxclk_frequency"),
-            "gpu_memory_clock_mhz": metric("current_uclk", "average_uclk_frequency"),
-            "gpu_temperature_c": metric("temperature_edge", "temperature_hotspot"),
+            "gpu_core_clock_mhz": self._metric(
+                metrics, "current_gfxclk", "average_gfxclk_frequency"
+            ),
+            "gpu_memory_clock_mhz": self._metric(
+                metrics, "current_uclk", "average_uclk_frequency"
+            ),
+            "gpu_temperature_c": self._metric(
+                metrics, "temperature_edge", "temperature_hotspot"
+            ),
             "gpu_throttled": bool(throttled) if throttled is not None else None,
         }
 
-    return sample
-
 
 @contextmanager
-def hardware_sampler(pid: int, gpu: str | None) -> Iterator[Callable[[], Hardware]]:
+def hardware_sampler(pid: int, gpu: str | None) -> Generator[Callable[[], Hardware]]:
     """Prime CPU counters and yield a nonblocking reader for use on this thread."""
     with ExitStack() as stack:
-        read_gpu = None
+        collector = None
         if gpu is not None:
             vendor, _, device = gpu.partition(":")
-            if vendor == "nvidia" and device:
-                backend = _nvidia
-            elif vendor == "amd" and device.isdecimal():
-                backend = _amd
-            else:
-                raise ValueError(f"Invalid GPU selector: {gpu!r}")
             try:
-                read_gpu = backend(device, stack)
+                if vendor == "nvidia" and device:
+                    collector = NvidiaCollector(device, stack)
+                elif vendor == "amd" and device.isdecimal():
+                    collector = AmdCollector(device, stack)
+                else:
+                    raise ValueError(f"Invalid GPU selector: {gpu!r}")
             except (ImportError, OSError) as exc:
                 warnings.warn(
                     f"GPU monitoring unavailable for {gpu}: {exc}",
@@ -177,7 +185,7 @@ def hardware_sampler(pid: int, gpu: str | None) -> Iterator[Callable[[], Hardwar
                 disk_write_bytes=disk.write_bytes if disk else None,
                 network_received_bytes=network.bytes_recv if network else None,
                 network_sent_bytes=network.bytes_sent if network else None,
-                **(read_gpu() if read_gpu else {}),
+                **(collector.sample() if collector else {}),
             )
 
         yield sample

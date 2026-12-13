@@ -50,18 +50,28 @@ def build_trainer(
     observer: TrainingObserver | None = None,
 ) -> Trainer:
     """Build a Trainer from raw splits without starting training."""
-    options = dict(
-        model=model,
-        args=args,
-        train_dataset=tokenize_dataset(train_dataset, tokenizer),
-        eval_dataset=tokenize_dataset(validation_dataset, tokenizer),
-        data_collator=DataCollatorWithPadding(
-            tokenizer=tokenizer,
-            return_tensors="pt",
-        ),
-        processing_class=tokenizer,
-        callbacks=callbacks,
-    )
-    if observer is not None:
-        return ObservedTrainer(observer=observer, **options)
-    return Trainer(**options)
+    train_dataset = tokenize_dataset(train_dataset, tokenizer)
+    eval_dataset = tokenize_dataset(validation_dataset, tokenizer)
+    collator = DataCollatorWithPadding(tokenizer=tokenizer, return_tensors="pt")
+
+    if observer is None:
+        return Trainer(
+            model=model,
+            args=args,
+            train_dataset=train_dataset,
+            eval_dataset=eval_dataset,
+            data_collator=collator,
+            processing_class=tokenizer,
+            callbacks=callbacks,
+        )
+    else:
+        return ObservedTrainer(
+            observer=observer,
+            model=model,
+            args=args,
+            train_dataset=train_dataset,
+            eval_dataset=eval_dataset,
+            data_collator=collator,
+            processing_class=tokenizer,
+            callbacks=callbacks,
+        )

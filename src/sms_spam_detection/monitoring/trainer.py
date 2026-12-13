@@ -1,5 +1,5 @@
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from time import perf_counter_ns
 from typing import Any
@@ -67,12 +67,13 @@ class TrainingObserver(TrainerCallback):
     ) -> None:
         timestamp = perf_counter_ns()
         keys = tuple(metrics)
-        self.transfers.submit(
-            torch.stack(tuple(metrics.values())),
-            lambda values: ModelSample(
+
+        def decode(values: list[float]) -> ModelSample:
+            return ModelSample(
                 timestamp, step, phase, dict(zip(keys, values, strict=True))
-            ),
-        )
+            )
+
+        self.transfers.submit(torch.stack(tuple(metrics.values())), decode)
 
     def on_train_begin(
         self,
@@ -238,7 +239,7 @@ class ObservedTrainer(Trainer):
         return norm
 
     @contextmanager
-    def _phase(self, name: str) -> Iterator[None]:
+    def _phase(self, name: str) -> Generator[None]:
         self.observer.event(f"{name}_begin", self.state)
         try:
             yield

@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import closing, contextmanager
 from dataclasses import asdict, astuple, fields
 from math import isnan
@@ -89,7 +89,7 @@ class Recorder:
 @contextmanager
 def recording(
     path: Path, session_id: str, pid: int, config: MonitorConfig
-) -> Iterator[Recorder]:
+) -> Generator[Recorder]:
     """Store absolute monotonic nanoseconds. Subtract origin_ns for the session timeline."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as db:
