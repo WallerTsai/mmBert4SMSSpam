@@ -15,6 +15,7 @@ from sms_spam_detection.callback import (
 )
 from sms_spam_detection.data_pipeline.splitting import split_dataset
 from sms_spam_detection.data_pipeline.tokenization import build_tokenizer
+from sms_spam_detection.error_log import log_errors, preserve_error
 from sms_spam_detection.modeling import (
     ModelConfig,
     build_mmbert_sequence_classifier_for_head_only_training,
@@ -239,8 +240,13 @@ def _gpu_selector(args: TrainingArguments) -> str | None:
 
 def main() -> None:
     args = _parse_args()
-    model_config, optimizer_config, training_config = _resolve_configs(args)
     run_dir = args.run_dir.resolve()
+    with log_errors(run_dir, "Training"):
+        _train(args, run_dir)
+
+
+def _train(args: argparse.Namespace, run_dir: Path) -> None:
+    model_config, optimizer_config, training_config = _resolve_configs(args)
 
     set_seed(training_config.seed)
     dataset = Dataset.from_csv(str(args.dataset), encoding="utf-8")
@@ -283,9 +289,10 @@ def main() -> None:
         )
         try:
             trainer.train(resume_from_checkpoint=args.resume_from_checkpoint)
-        except BaseException:
+        except BaseException as error:
             if observer:
-                observer.event("train_error", trainer.state)
+                with preserve_error(error):
+                    observer.event("train_error", trainer.state)
             raise
 
 

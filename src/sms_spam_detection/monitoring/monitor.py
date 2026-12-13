@@ -10,6 +10,8 @@ from queue import Empty, Full
 from threading import Event
 from time import monotonic, perf_counter_ns
 
+from sms_spam_detection.error_log import log_errors, preserve_error
+
 from .config import MonitorConfig
 from .events import Observation, Snapshot
 from .hardware import hardware_sampler
@@ -33,6 +35,18 @@ def _sample(queue: Queue, stop: Event, pid: int, config: MonitorConfig) -> None:
 
 
 def _run(
+    path: Path,
+    session: str,
+    pid: int,
+    config: MonitorConfig,
+    queue: Queue,
+    ready: Connection,
+) -> None:
+    with log_errors(path.parent, "Monitoring"):
+        _record(path, session, pid, config, queue, ready)
+
+
+def _record(
     path: Path,
     session: str,
     pid: int,
@@ -103,6 +117,15 @@ def monitoring(path: Path, session: str, config: MonitorConfig) -> Generator[Pub
         except Full as exc:
             raise RuntimeError("Monitoring queue remained full for 2 seconds") from exc
 
+    def stop() -> None:
+        if process.is_alive():
+            send(None)
+            process.join(15)
+        if process.exitcode != 0:
+            raise RuntimeError(
+                f"Monitor did not finish successfully ({process.exitcode=})"
+            )
+
     try:
         if not reader.poll(60):
             raise TimeoutError("Monitor failed to start within 60 seconds")
@@ -112,14 +135,12 @@ def monitoring(path: Path, session: str, config: MonitorConfig) -> Generator[Pub
             raise RuntimeError("Monitor failed during initialization") from exc
         try:
             yield send
-        finally:
-            if process.is_alive():
-                send(None)
-                process.join(15)
-        if process.exitcode != 0:
-            raise RuntimeError(
-                f"Monitor did not finish successfully ({process.exitcode=})"
-            )
+        except BaseException as error:
+            with preserve_error(error):
+                stop()
+            raise
+        else:
+            stop()
     finally:
         reader.close()
         queue.cancel_join_thread()

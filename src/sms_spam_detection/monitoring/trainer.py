@@ -13,6 +13,8 @@ from transformers import (
     TrainingArguments,
 )
 
+from sms_spam_detection.error_log import preserve_error
+
 from .events import CudaPeak, Event, ModelSample, Observation, Step
 from .model import ModelStats
 from .monitor import Publish
@@ -269,8 +271,9 @@ class ObservedTrainer(Trainer):
         self.observer.event(f"{name}_begin", self.state)
         try:
             yield
-        except BaseException:
-            self.observer.event(f"{name}_error", self.state)
+        except BaseException as error:
+            with preserve_error(error):
+                self.observer.event(f"{name}_error", self.state)
             raise
         self.observer.event(f"{name}_end", self.state)
 
