@@ -45,4 +45,13 @@ class Snapshot:
     hardware: Hardware
 
 
-type Observation = Event | Step | ModelSample | Snapshot
+@dataclass(frozen=True, slots=True)
+class CudaPeak:
+    event_time_ns: int
+    global_step: int
+    event: str
+    max_memory_allocated_bytes: int
+    max_memory_reserved_bytes: int
+
+
+type Observation = Event | Step | ModelSample | Snapshot | CudaPeak

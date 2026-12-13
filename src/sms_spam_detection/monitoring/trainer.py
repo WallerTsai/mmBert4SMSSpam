@@ -13,7 +13,7 @@ from transformers import (
     TrainingArguments,
 )
 
-from .events import Event, ModelSample, Observation, Step
+from .events import CudaPeak, Event, ModelSample, Observation, Step
 from .model import ModelStats
 from .monitor import Publish
 
@@ -75,6 +75,27 @@ class TrainingObserver(TrainerCallback):
 
         self.transfers.submit(torch.stack(tuple(metrics.values())), decode)
 
+    def _record_peak(self, device: torch.device, step: int, event: str) -> None:
+        if device.type == "cuda":
+            self.publish(
+                CudaPeak(
+                    perf_counter_ns(),
+                    step,
+                    event,
+                    torch.cuda.max_memory_allocated(device),
+                    torch.cuda.max_memory_reserved(device),
+                )
+            )
+
+    def on_log(
+        self,
+        args: TrainingArguments,
+        state: TrainerState,
+        control: TrainerControl,
+        **kwargs: Any,
+    ) -> None:
+        self._record_peak(args.device, state.global_step, "log")
+
     def on_train_begin(
         self,
         args: TrainingArguments,
@@ -82,7 +103,11 @@ class TrainingObserver(TrainerCallback):
         control: TrainerControl,
         **kwargs: Any,
     ) -> None:
-        self.event("resume_begin" if state.global_step else "train_begin", state)
+        if args.device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(args.device)
+        event = "resume_begin" if state.global_step else "train_begin"
+        self.event(event, state)
+        self._record_peak(args.device, state.global_step, event)
         if self.model_steps:
             self.stats = ModelStats(kwargs["model"])
             self._model_sample(state.global_step, "initial", self.stats.snapshot())
@@ -202,6 +227,7 @@ class TrainingObserver(TrainerCallback):
         control: TrainerControl,
         **kwargs: Any,
     ) -> None:
+        self._record_peak(args.device, state.global_step, "train_end")
         self.event("train_end", state)
 
 

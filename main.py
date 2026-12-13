@@ -11,7 +11,6 @@ from transformers import TrainerCallback, TrainingArguments, set_seed
 from datasets import Dataset, DatasetDict
 from sms_spam_detection.callback import (
     ExperimentCallback,
-    PerformanceCallback,
     TrainingLogCallback,
 )
 from sms_spam_detection.data_pipeline.splitting import split_dataset
@@ -225,7 +224,6 @@ def _build_callbacks(
     return [
         ExperimentCallback(run_dir / "metadata.json", experiment_config),
         TrainingLogCallback(run_dir / "metrics.jsonl", session_id),
-        PerformanceCallback(run_dir / "performance.jsonl", session_id),
     ]
 
 

@@ -3,7 +3,6 @@ import platform
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
-from time import perf_counter
 
 import torch
 from peft import PeftModel
@@ -122,57 +121,5 @@ class TrainingLogCallback(TrainerCallback):
             return
 
         record = _event_record(self.session_id, state, "train_end")
-
-        _append_jsonl(self.log_path, record)
-
-
-class PerformanceCallback(TrainerCallback):
-    """Record wall time since train begin and session-scoped CUDA allocator memory."""
-
-    def __init__(self, log_path: Path, session_id: str):
-        self.log_path = log_path
-        self.session_id = session_id
-
-    def on_train_begin(self, args, state, control, **kwargs):
-        if not state.is_world_process_zero:
-            return
-
-        self._session_started_at = perf_counter()
-
-        if args.device.type == "cuda":
-            torch.cuda.reset_peak_memory_stats(args.device)
-
-        event = "resume_begin" if state.global_step else "train_begin"
-
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        self._log_performance(args, state, event)
-
-    def on_log(self, args, state, control, logs=None, **kwargs):
-        if not state.is_world_process_zero:
-            return
-
-        self._log_performance(args, state, "log")
-
-    def on_train_end(self, args, state, control, **kwargs):
-        if not state.is_world_process_zero:
-            return
-
-        self._log_performance(args, state, "train_end")
-
-    def _log_performance(self, args, state, event: str) -> None:
-        record = _event_record(self.session_id, state, event)
-        record["session_elapsed_seconds"] = perf_counter() - self._session_started_at
-
-        if args.device.type == "cuda":
-            record.update(
-                cuda_allocated_bytes=torch.cuda.memory_allocated(args.device),
-                cuda_reserved_bytes=torch.cuda.memory_reserved(args.device),
-                session_peak_cuda_allocated_bytes=torch.cuda.max_memory_allocated(
-                    args.device
-                ),
-                session_peak_cuda_reserved_bytes=torch.cuda.max_memory_reserved(
-                    args.device
-                ),
-            )
 
         _append_jsonl(self.log_path, record)

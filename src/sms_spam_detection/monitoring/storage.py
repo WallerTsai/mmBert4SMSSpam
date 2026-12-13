@@ -8,13 +8,18 @@ from pathlib import Path
 from time import perf_counter_ns, time_ns
 
 from .config import MonitorConfig
-from .events import Event, ModelSample, Observation, Snapshot, Step
+from .events import CudaPeak, Event, ModelSample, Observation, Snapshot, Step
 from .hardware import Hardware
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT PRIMARY KEY, started_utc_ns INTEGER, origin_ns INTEGER,
     trainer_pid INTEGER, config TEXT, finished_ns INTEGER
+);
+CREATE TABLE IF NOT EXISTS cuda_peaks (
+    session_id TEXT, received_ns INTEGER, event_time_ns INTEGER,
+    global_step INTEGER, event TEXT, max_memory_allocated_bytes INTEGER,
+    max_memory_reserved_bytes INTEGER
 );
 CREATE TABLE IF NOT EXISTS events (
     session_id TEXT, received_ns INTEGER, event_time_ns INTEGER,
@@ -77,6 +82,9 @@ class Recorder:
                 *prefix,
                 *(_scalar(v) if isinstance(v, float) else v for v in astuple(record)),
             )
+        elif isinstance(record, CudaPeak):
+            table = "cuda_peaks"
+            values = (*prefix, *astuple(record))
         elif isinstance(record, Event):
             table = "events"
             values = (*prefix, *astuple(record))
