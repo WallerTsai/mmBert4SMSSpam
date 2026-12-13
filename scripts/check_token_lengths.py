@@ -1,19 +1,29 @@
 import json
 
-from sms_spam_detection.data_pipeline.tokenization import (
-    tokenize_texts,
-)
+from datasets import Dataset
 
 
-def check_token_lengths(tokenizer, text: str, max_length: int) -> None:
-    encoded = tokenize_texts(tokenizer, [text])
-    token_length = len(encoded["input_ids"][0])
+def check_token_lengths(tokenizer, dataset: Dataset, max_length: int) -> None:
+    longest = 0
+    over_limit = 0
+    for batch in dataset.iter(batch_size=1024):
+        lengths = tokenizer(
+            batch["text"],
+            add_special_tokens=True,
+            truncation=False,
+            padding=False,
+            return_length=True,
+            return_attention_mask=False,
+        )["length"]
+        longest = max(longest, max(lengths))
+        over_limit += sum(length > max_length for length in lengths)
+
     result = {
-        "longest_text_characters": len(text),
-        "longest_text_tokens_including_special_tokens": token_length,
+        "rows": len(dataset),
+        "max_tokens_including_special_tokens": longest,
         "model_max_position_embeddings": max_length,
-        "within_model_limit": token_length <= max_length,
+        "over_limit": over_limit,
     }
     print(json.dumps(result, indent=2))
-    if not result["within_model_limit"]:
+    if over_limit:
         raise SystemExit(1)

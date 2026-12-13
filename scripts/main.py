@@ -30,33 +30,35 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=1024)
     parser.add_argument(
         "--check",
+        nargs="?",
         choices=["dataset", "pipeline", "token-lengths", "forward"],
+        const="pipeline",
         default="pipeline",
+        help="Run all checks by default, or select an individual check.",
     )
     args = parser.parse_args()
 
-    if args.check == "dataset":
+    if args.check != "forward":
         check_dataset(args.dataset)
         print("PASS: CSV header contains text and label")
-        return
+        if args.check == "dataset":
+            return
 
-    if args.check == "pipeline":
+    tokenizer = build_tokenizer(str(args.model))
+    if args.check == "forward":
+        texts = [get_longest_text(args.dataset), "这是一条合成测试短信。"]
+    else:
         dataset = load_sms_dataset(args.dataset)
+        config = ModernBertConfig.from_pretrained(args.model, local_files_only=True)
+        check_token_lengths(tokenizer, dataset, config.max_position_embeddings)
+        if args.check == "token-lengths":
+            return
+
         splits = split_dataset(dataset, seed=args.seed)
         assert sum(len(part) for part in splits.values()) == len(dataset)
         for name, part in splits.items():
             print(f"{name}: {len(part)} rows")
         texts = splits["train"][:2]["text"]
-    else:
-        texts = [get_longest_text(args.dataset)]
-        if args.check == "forward":
-            texts.append("这是一条合成测试短信。")
-
-    tokenizer = build_tokenizer(str(args.model))
-    if args.check == "token-lengths":
-        config = ModernBertConfig.from_pretrained(args.model, local_files_only=True)
-        check_token_lengths(tokenizer, texts[0], config.max_position_embeddings)
-        return
 
     inputs = tokenize_texts(tokenizer, texts)
 
