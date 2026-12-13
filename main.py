@@ -59,14 +59,66 @@ EXPERIMENT_PRESETS: dict[str, _ExperimentPreset] = {
 }
 
 
-def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    # Omitted CLI options must not overwrite preset values.
-    parser = argparse.ArgumentParser(argument_default=argparse.SUPPRESS)
+def _add_check_args(parser: argparse.ArgumentParser) -> None:
+    preset = EXPERIMENT_PRESETS["lora"]
+    parser.add_argument(
+        "check",
+        nargs="?",
+        choices=["pipeline", "dataset", "token-lengths", "forward"],
+        default="pipeline",
+        help="Run all checks (pipeline), check CSV columns, scan token lengths, or test a model forward pass.",
+    )
+    parser.add_argument(
+        "--dataset", type=Path, default=preset["dataset"], help="Cleaned UTF-8 CSV."
+    )
+    parser.add_argument(
+        "--model",
+        type=Path,
+        default=preset["model_config"].model_path,
+        help="Local model directory.",
+    )
+    parser.add_argument(
+        "--seed", type=int, default=1024, help="Split and initialization seed."
+    )
+
+
+def _preset_help() -> str:
+    lines = ["Experiment presets (explicit options override these values)"]
+    for name, preset in EXPERIMENT_PRESETS.items():
+        model = preset["model_config"]
+        train = preset["training_config"]
+        optim = preset["optimizer_config"]
+        lines.extend(
+            [
+                f"  {name} (mode={preset['training_mode']})",
+                f"    model={model.model_path}",
+                f"    dataset={preset['dataset']}",
+                f"    epochs={train.num_train_epochs:g}, batch={train.per_device_train_batch_size}, "
+                f"eval batch={train.per_device_eval_batch_size}, seed={train.seed}",
+                f"    optimizer={optim.optim}, lr={optim.learning_rate:g}, weight decay={optim.weight_decay:g}",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def _add_train_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--run-dir",
+        type=Path,
+        required=True,
+        help="Directory for logs and checkpoints.",
+    )
+    parser.add_argument(
+        "--eval",
+        action="store_true",
+        default=False,
+        help="Evaluate the best checkpoint on the test split after successful training.",
+    )
     parser.add_argument(
         "--preset",
         choices=EXPERIMENT_PRESETS,
         default="lora",
-        help="Experiment preset to use before applying CLI overrides.",
+        help="Starting configuration (default: %(default)s).",
     )
     parser.add_argument(
         "--dataset",
@@ -83,48 +135,93 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=MODEL_BUILDERS,
         help="Train only the full classification head, or LoRA plus the full head.",
     )
-    parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument(
         "--resume-from-checkpoint",
         default=None,
         help="Resume with the original run directory and training mode.",
     )
-    parser.add_argument("--seed", type=int)
-    parser.add_argument("--epochs", type=float)
-    parser.add_argument("--batch-size", type=int)
-    parser.add_argument("--eval-batch-size", type=int)
-    parser.add_argument("--learning-rate", type=float)
-    parser.add_argument("--weight-decay", type=float)
-    parser.add_argument("--optim", help="TrainingArguments.optim identifier.")
-    parser.add_argument("--logging-steps", type=int)
-    parser.add_argument(
+    training = parser.add_argument_group("training overrides")
+    training.add_argument(
+        "--seed", type=int, help="Seed for splitting, initialization and training."
+    )
+    training.add_argument("--epochs", type=float, help="Number of training epochs.")
+    training.add_argument(
+        "--batch-size", type=int, help="Training examples per device."
+    )
+    training.add_argument(
+        "--eval-batch-size", type=int, help="Evaluation examples per device."
+    )
+    training.add_argument("--learning-rate", type=float, help="Initial learning rate.")
+    training.add_argument("--weight-decay", type=float, help="Optimizer weight decay.")
+    training.add_argument("--optim", help="TrainingArguments.optim identifier.")
+    training.add_argument(
+        "--logging-steps", type=int, help="Log metrics every N optimizer steps."
+    )
+
+    monitor = parser.add_argument_group("monitoring")
+    monitor.add_argument(
         "--monitor",
         action="store_true",
         default=False,
         help="Record step, model and hardware metrics in observations.sqlite.",
     )
-    parser.add_argument(
+    monitor.add_argument(
         "--sample-seconds",
         type=float,
         default=0.5,
-        help="Hardware sampling interval in seconds.",
+        help="Hardware sampling interval in seconds (default: %(default)s).",
     )
-    parser.add_argument(
+    monitor.add_argument(
         "--model-steps",
         type=int,
         default=50,
-        help="Sample parameter updates every N steps (0 disables model statistics).",
+        help="Sample updates every N steps (default: %(default)s, 0 disables model statistics).",
     )
-    parser.add_argument(
+    monitor.add_argument(
         "--monitor-gpu",
         default=None,
         help="Override GPU selection with nvidia:UUID, nvidia:INDEX or amd:INDEX (physical indices).",
     )
-    args = parser.parse_args(argv)
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    cli = argparse.ArgumentParser(description="Chinese SMS spam classification")
+    commands = cli.add_subparsers(dest="command", required=True)
+    check = commands.add_parser(
+        "check",
+        help="Run the full pipeline or one check.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    _add_check_args(check)
+
+    # Omitted CLI options must not overwrite preset values.
+    train = commands.add_parser(
+        "train",
+        help="Train a classifier.",
+        argument_default=argparse.SUPPRESS,
+        allow_abbrev=False,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_preset_help(),
+    )
+    _add_train_args(train)
+
+    evaluation = commands.add_parser(
+        "eval", help="Evaluate the best checkpoint on the test split."
+    )
+    evaluation.add_argument(
+        "--run-dir",
+        type=Path,
+        required=True,
+        help="Existing experiment directory. Results are written to evaluation.json.",
+    )
+
+    args = cli.parse_args(argv)
     if (
-        args.run_dir / "metadata.json"
-    ).exists() and args.resume_from_checkpoint is None:
-        parser.error(
+        args.command == "train"
+        and args.resume_from_checkpoint is None
+        and (args.run_dir / "metadata.json").exists()
+    ):
+        train.error(
             "Run metadata already exists; choose a new --run-dir or resume explicitly"
         )
     return args
@@ -240,9 +337,22 @@ def _gpu_selector(args: TrainingArguments) -> str | None:
 
 def main() -> None:
     args = _parse_args()
+    if args.command == "check":
+        from scripts.main import run_check
+
+        run_check(args)
+        return
+
     run_dir = args.run_dir.resolve()
-    with log_errors(run_dir, "Training"):
-        _train(args, run_dir)
+    if args.command == "train":
+        with log_errors(run_dir, "Training"):
+            _train(args, run_dir)
+        if not args.eval:
+            return
+
+    from sms_spam_detection.evaluation import evaluate_and_save
+
+    evaluate_and_save(run_dir)
 
 
 def _train(args: argparse.Namespace, run_dir: Path) -> None:

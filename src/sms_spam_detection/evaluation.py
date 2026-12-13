@@ -1,4 +1,3 @@
-import argparse
 import json
 from pathlib import Path
 
@@ -125,19 +124,10 @@ def evaluate(run_dir: Path) -> dict[str, int | float]:
     return {f"test_{name}": value for name, value in results.items()}
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Evaluate a trained SMS classifier on its test split."
-    )
-    parser.add_argument("--run-dir", type=Path, required=True)
-    args = parser.parse_args()
-    results = evaluate(args.run_dir)
-    output = args.run_dir / "evaluation.json"
+def evaluate_and_save(run_dir: Path) -> None:
+    results = evaluate(run_dir)
+    output = run_dir / "evaluation.json"
     output.write_text(
         json.dumps(results, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )
     print(output)
-
-
-if __name__ == "__main__":
-    main()

@@ -1,5 +1,4 @@
-import argparse
-from pathlib import Path
+from argparse import Namespace
 
 import torch
 from transformers import ModernBertConfig
@@ -18,26 +17,8 @@ from sms_spam_detection.modeling import (
     build_mmbert_sequence_classifier_for_lora_training,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
 
-
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--dataset", type=Path, default=ROOT / "datasets" / "dataset_01.csv"
-    )
-    parser.add_argument("--model", type=Path, default=ROOT / "models" / "mmbert-small")
-    parser.add_argument("--seed", type=int, default=1024)
-    parser.add_argument(
-        "--check",
-        nargs="?",
-        choices=["dataset", "pipeline", "token-lengths", "forward"],
-        const="pipeline",
-        default="pipeline",
-        help="Run all checks by default, or select an individual check.",
-    )
-    args = parser.parse_args()
-
+def run_check(args: Namespace) -> None:
     if args.check != "forward":
         check_dataset(args.dataset)
         print("PASS: CSV header contains text and label")
@@ -66,7 +47,3 @@ def main() -> None:
     model_config = ModelConfig(model_path=str(args.model))
     model = build_mmbert_sequence_classifier_for_lora_training(model_config)
     check_model_forward(model, inputs)
-
-
-if __name__ == "__main__":
-    main()

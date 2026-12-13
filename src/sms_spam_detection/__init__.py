@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from sms-spam-detection!")
+"""Chinese SMS spam classification."""
