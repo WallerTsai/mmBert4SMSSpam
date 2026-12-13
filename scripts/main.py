@@ -4,6 +4,7 @@ from pathlib import Path
 import torch
 from transformers import ModernBertConfig
 
+from scripts.check_dataset import check_dataset
 from scripts.check_model_forward import check_model_forward
 from scripts.check_token_lengths import check_token_lengths
 from scripts.load_dataset import get_longest_text, load_sms_dataset
@@ -29,10 +30,15 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=1024)
     parser.add_argument(
         "--check",
-        choices=["pipeline", "token-lengths", "forward"],
+        choices=["dataset", "pipeline", "token-lengths", "forward"],
         default="pipeline",
     )
     args = parser.parse_args()
+
+    if args.check == "dataset":
+        check_dataset(args.dataset)
+        print("PASS: CSV header contains text and label")
+        return
 
     if args.check == "pipeline":
         dataset = load_sms_dataset(args.dataset)
