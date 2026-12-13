@@ -1,4 +1,5 @@
 import argparse
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
@@ -20,6 +21,9 @@ from sms_spam_detection.modeling import (
     build_mmbert_sequence_classifier_for_head_only_training,
     build_mmbert_sequence_classifier_for_lora_training,
 )
+from sms_spam_detection.monitoring.config import MonitorConfig
+from sms_spam_detection.monitoring.monitor import monitoring
+from sms_spam_detection.monitoring.trainer import TrainingObserver
 from sms_spam_detection.optimizing import OptimizerConfig
 from sms_spam_detection.training import TrainingConfig, build_trainer
 
@@ -93,11 +97,33 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--weight-decay", type=float)
     parser.add_argument("--optim", help="TrainingArguments.optim identifier.")
     parser.add_argument("--logging-steps", type=int)
+    parser.add_argument(
+        "--monitor",
+        action="store_true",
+        default=False,
+        help="Record step, model and hardware metrics in observations.sqlite.",
+    )
+    parser.add_argument(
+        "--sample-seconds",
+        type=float,
+        default=0.5,
+        help="Hardware sampling interval in seconds.",
+    )
+    parser.add_argument(
+        "--model-steps",
+        type=int,
+        default=50,
+        help="Sample parameter updates every N steps (0 disables model statistics).",
+    )
+    parser.add_argument(
+        "--monitor-gpu",
+        default=None,
+        help="Override GPU selection with nvidia:UUID, nvidia:INDEX or amd:INDEX (physical indices).",
+    )
     args = parser.parse_args(argv)
     if (
-        (args.run_dir / "metadata.json").exists()
-        and args.resume_from_checkpoint is None
-    ):
+        args.run_dir / "metadata.json"
+    ).exists() and args.resume_from_checkpoint is None:
         parser.error(
             "Run metadata already exists; choose a new --run-dir or resume explicitly"
         )
@@ -178,6 +204,7 @@ def _build_callbacks(
     model_config: ModelConfig,
     splits: DatasetDict,
     tokenizer,
+    session_id: str,
 ) -> list[TrainerCallback]:
     experiment_config = {
         "preset": args.preset,
@@ -195,12 +222,21 @@ def _build_callbacks(
             "padding_side": tokenizer.padding_side,
         },
     }
-    session_id = uuid4().hex
     return [
         ExperimentCallback(run_dir / "metadata.json", experiment_config),
         TrainingLogCallback(run_dir / "metrics.jsonl", session_id),
         PerformanceCallback(run_dir / "performance.jsonl", session_id),
     ]
+
+
+def _gpu_selector(args: TrainingArguments) -> str | None:
+    if args.device.type != "cuda":
+        return None
+    import torch
+
+    if torch.version.hip:
+        return f"amd:{args.device.index or 0}"
+    return f"nvidia:{torch.cuda.get_device_properties(args.device).uuid}"
 
 
 def main() -> None:
@@ -215,17 +251,44 @@ def main() -> None:
     tokenizer = build_tokenizer(model_config.model_path)
     model = MODEL_BUILDERS[args.training_mode](model_config)
 
-    training_args = _build_training_arguments(run_dir, optimizer_config, training_config)
-    callbacks = _build_callbacks(run_dir, args, model_config, splits, tokenizer)
-    trainer = build_trainer(
-        model=model,
-        tokenizer=tokenizer,
-        train_dataset=splits["train"],
-        validation_dataset=splits["validation"],
-        args=training_args,
-        callbacks=callbacks,
+    training_args = _build_training_arguments(
+        run_dir, optimizer_config, training_config
     )
-    trainer.train(resume_from_checkpoint=args.resume_from_checkpoint)
+    session_id = uuid4().hex
+    callbacks = _build_callbacks(
+        run_dir, args, model_config, splits, tokenizer, session_id
+    )
+    if args.monitor:
+        if training_args.world_size != 1 or training_args.n_gpu > 1:
+            raise ValueError(
+                "Monitoring currently requires one training process and at most one GPU"
+            )
+        config = MonitorConfig(
+            sample_seconds=args.sample_seconds,
+            model_steps=args.model_steps,
+            gpu=args.monitor_gpu or _gpu_selector(training_args),
+        )
+        capture = monitoring(run_dir / "observations.sqlite", session_id, config)
+    else:
+        capture = nullcontext()
+
+    with capture as publish:
+        observer = TrainingObserver(publish, args.model_steps) if publish else None
+        trainer = build_trainer(
+            model=model,
+            tokenizer=tokenizer,
+            train_dataset=splits["train"],
+            validation_dataset=splits["validation"],
+            args=training_args,
+            callbacks=callbacks,
+            observer=observer,
+        )
+        try:
+            trainer.train(resume_from_checkpoint=args.resume_from_checkpoint)
+        except BaseException:
+            if observer:
+                observer.event("train_error", trainer.state)
+            raise
 
 
 if __name__ == "__main__":
