@@ -18,6 +18,7 @@ from sms_spam_detection.data_pipeline.tokenization import build_tokenizer
 from sms_spam_detection.error_log import log_errors, preserve_error
 from sms_spam_detection.modeling import (
     ModelConfig,
+    build_mmbert_sequence_classifier,
     build_mmbert_sequence_classifier_for_head_only_training,
     build_mmbert_sequence_classifier_for_lora_training,
 )
@@ -30,6 +31,7 @@ from sms_spam_detection.training import TrainingConfig, build_trainer
 MODEL_BUILDERS = {
     "head-only": build_mmbert_sequence_classifier_for_head_only_training,
     "lora": build_mmbert_sequence_classifier_for_lora_training,
+    "full": build_mmbert_sequence_classifier,
 }
 
 
@@ -51,6 +53,13 @@ EXPERIMENT_PRESETS: dict[str, _ExperimentPreset] = {
     },
     "head-only": {
         "training_mode": "head-only",
+        "dataset": Path("datasets/dataset_01.csv"),
+        "model_config": ModelConfig(model_path="models/mmbert-small"),
+        "optimizer_config": OptimizerConfig(),
+        "training_config": TrainingConfig(),
+    },
+    "full": {
+        "training_mode": "full",
         "dataset": Path("datasets/dataset_01.csv"),
         "model_config": ModelConfig(model_path="models/mmbert-small"),
         "optimizer_config": OptimizerConfig(),
