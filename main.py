@@ -164,6 +164,12 @@ def _add_train_args(parser: argparse.ArgumentParser) -> None:
     training.add_argument("--weight-decay", type=float, help="Optimizer weight decay.")
     training.add_argument("--optim", help="TrainingArguments.optim identifier.")
     training.add_argument(
+        "--precision",
+        choices=["fp32", "bf16", "fp16"],
+        default="fp32",
+        help="Training precision (default: %(default)s).",
+    )
+    training.add_argument(
         "--logging-steps", type=int, help="Log metrics every N optimizer steps."
     )
 
@@ -276,9 +282,12 @@ def _build_training_arguments(
     run_dir: Path,
     optimizer_config: OptimizerConfig,
     training_config: TrainingConfig,
+    precision: str,
 ) -> TrainingArguments:
     return TrainingArguments(
         output_dir=str(run_dir / "checkpoints"),
+        bf16=precision == "bf16",
+        fp16=precision == "fp16",
         num_train_epochs=training_config.num_train_epochs,
         per_device_train_batch_size=training_config.per_device_train_batch_size,
         per_device_eval_batch_size=training_config.per_device_eval_batch_size,
@@ -375,7 +384,7 @@ def _train(args: argparse.Namespace, run_dir: Path) -> None:
     model = MODEL_BUILDERS[args.training_mode](model_config)
 
     training_args = _build_training_arguments(
-        run_dir, optimizer_config, training_config
+        run_dir, optimizer_config, training_config, args.precision
     )
     session_id = uuid4().hex
     callbacks = _build_callbacks(
