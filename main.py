@@ -9,24 +9,24 @@ from uuid import uuid4
 from transformers import TrainerCallback, TrainingArguments, set_seed
 
 from datasets import Dataset, DatasetDict
-from sms_spam_detection.callback import (
+from smslab.callback import (
     ExperimentCallback,
     TrainingLogCallback,
 )
-from sms_spam_detection.data_pipeline.splitting import split_dataset
-from sms_spam_detection.data_pipeline.tokenization import build_tokenizer
-from sms_spam_detection.error_log import log_errors, preserve_error
-from sms_spam_detection.modeling import (
+from smslab.data_pipeline.splitting import split_dataset
+from smslab.data_pipeline.tokenization import build_tokenizer
+from smslab.error_log import log_errors, preserve_error
+from smslab.modeling import (
     ModelConfig,
     build_mmbert_sequence_classifier,
     build_mmbert_sequence_classifier_for_head_only_training,
     build_mmbert_sequence_classifier_for_lora_training,
 )
-from sms_spam_detection.monitoring.config import MonitorConfig
-from sms_spam_detection.monitoring.monitor import monitoring
-from sms_spam_detection.monitoring.trainer import TrainingObserver
-from sms_spam_detection.optimizing import OptimizerConfig
-from sms_spam_detection.training import TrainingConfig, build_trainer
+from smslab.monitoring.config import MonitorConfig
+from smslab.monitoring.monitor import monitoring
+from smslab.monitoring.trainer import TrainingObserver
+from smslab.optimizing import OptimizerConfig
+from smslab.training import TrainingConfig, build_trainer
 
 MODEL_BUILDERS = {
     "head-only": build_mmbert_sequence_classifier_for_head_only_training,
@@ -368,7 +368,7 @@ def main() -> None:
         if not args.eval:
             return
 
-    from sms_spam_detection.evaluation import evaluate_and_save
+    from smslab.evaluation import evaluate_and_save
 
     evaluate_and_save(run_dir)
 

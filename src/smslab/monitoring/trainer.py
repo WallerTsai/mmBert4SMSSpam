@@ -13,7 +13,7 @@ from transformers import (
     TrainingArguments,
 )
 
-from sms_spam_detection.error_log import preserve_error
+from smslab.error_log import preserve_error
 
 from .events import CudaPeak, Event, ModelSample, Observation, Step
 from .model import ModelStats

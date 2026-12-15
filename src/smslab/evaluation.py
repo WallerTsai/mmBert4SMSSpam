@@ -15,8 +15,8 @@ from transformers import (
 from transformers.trainer_utils import PredictionOutput, get_last_checkpoint
 
 from datasets import Dataset
-from sms_spam_detection.data_pipeline.splitting import split_dataset
-from sms_spam_detection.data_pipeline.tokenization import (
+from smslab.data_pipeline.splitting import split_dataset
+from smslab.data_pipeline.tokenization import (
     build_tokenizer,
     tokenize_dataset,
 )

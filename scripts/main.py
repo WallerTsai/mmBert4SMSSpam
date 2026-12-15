@@ -7,12 +7,12 @@ from scripts.check_dataset import check_dataset
 from scripts.check_model_forward import check_model_forward
 from scripts.check_token_lengths import check_token_lengths
 from scripts.load_dataset import get_longest_text, load_sms_dataset
-from sms_spam_detection.data_pipeline.splitting import split_dataset
-from sms_spam_detection.data_pipeline.tokenization import (
+from smslab.data_pipeline.splitting import split_dataset
+from smslab.data_pipeline.tokenization import (
     build_tokenizer,
     tokenize_texts,
 )
-from sms_spam_detection.modeling import (
+from smslab.modeling import (
     ModelConfig,
     build_mmbert_sequence_classifier_for_lora_training,
 )

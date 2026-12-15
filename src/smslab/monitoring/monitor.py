@@ -10,7 +10,7 @@ from queue import Empty, Full
 from threading import Event
 from time import monotonic, perf_counter_ns
 
-from sms_spam_detection.error_log import log_errors, preserve_error
+from smslab.error_log import log_errors, preserve_error
 
 from .config import MonitorConfig
 from .events import Observation, Snapshot

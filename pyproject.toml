@@ -1,6 +1,6 @@
 [project]
-name = "sms-spam-detection"
-version = "0.1.0"
+name = "smslab"
+version = "0.2.0"
 description = "LoRA fine-tuning of mmBERT for binary SMS spam classification"
 readme = "README.md"
 authors = [

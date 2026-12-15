@@ -8,8 +8,8 @@ from transformers import (
 )
 
 from datasets import Dataset
-from sms_spam_detection.data_pipeline.tokenization import tokenize_dataset
-from sms_spam_detection.monitoring.trainer import ObservedTrainer, TrainingObserver
+from smslab.data_pipeline.tokenization import tokenize_dataset
+from smslab.monitoring.trainer import ObservedTrainer, TrainingObserver
 
 
 @dataclass
