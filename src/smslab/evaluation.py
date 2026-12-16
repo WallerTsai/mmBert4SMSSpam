@@ -5,9 +5,10 @@ import torch
 from peft import PeftModel
 from sklearn import metrics
 from transformers import (
+    AutoConfig,
+    AutoModelForSequenceClassification,
     DataCollatorWithPadding,
-    ModernBertConfig,
-    ModernBertForSequenceClassification,
+    PreTrainedModel,
     Trainer,
     TrainerState,
     TrainingArguments,
@@ -35,15 +36,15 @@ def _best_checkpoint(run_dir: Path) -> Path:
 
 def load_model(
     checkpoint: Path, *, model_path: str, attn_implementation: str
-) -> ModernBertForSequenceClassification | PeftModel:
+) -> PreTrainedModel | PeftModel:
     """Restore a full classifier or the saved adapter and classification head."""
-    config = ModernBertConfig.from_pretrained(checkpoint, local_files_only=True)
+    config = AutoConfig.from_pretrained(checkpoint, local_files_only=True)
     if config.id2label != {0: "normal", 1: "spam"}:
         raise ValueError("Expected checkpoint labels 0=normal and 1=spam")
 
     adapter = (checkpoint / "adapter_config.json").is_file()
     source = model_path if adapter else checkpoint
-    model = ModernBertForSequenceClassification.from_pretrained(
+    model = AutoModelForSequenceClassification.from_pretrained(
         source,
         config=config,
         attn_implementation=attn_implementation,
