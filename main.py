@@ -1,10 +1,12 @@
 import argparse
+from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
-from transformers import TrainerCallback, TrainingArguments, set_seed
+from torch.nn import Module
+from transformers import AutoConfig, TrainerCallback, TrainingArguments, set_seed
 
 from datasets import Dataset, DatasetDict
 from smslab.callback import (
@@ -14,23 +16,14 @@ from smslab.callback import (
 from smslab.data_pipeline.splitting import split_dataset
 from smslab.data_pipeline.tokenization import build_tokenizer
 from smslab.error_log import log_errors, preserve_error
-from smslab.modeling import (
-    ModelConfig,
-    build_mmbert_sequence_classifier,
-    build_mmbert_sequence_classifier_for_head_only_training,
-    build_mmbert_sequence_classifier_for_lora_training,
-)
+from smslab.modeling import albert, bert, mmbert
+from smslab.modeling.config import ModelConfig
 from smslab.monitoring.config import MonitorConfig
 from smslab.monitoring.monitor import monitoring
 from smslab.monitoring.trainer import TrainingObserver
 from smslab.optimizing import OptimizerConfig
 from smslab.training import TrainingConfig, build_trainer
 
-MODEL_BUILDERS = {
-    "head-only": build_mmbert_sequence_classifier_for_head_only_training,
-    "lora": build_mmbert_sequence_classifier_for_lora_training,
-    "full": build_mmbert_sequence_classifier,
-}
 
 def _add_input_args(parser: argparse.ArgumentParser, *, require_model: bool) -> None:
     parser.add_argument(
@@ -273,7 +266,7 @@ def _build_callbacks(
     ]
 
 
-def _gpu_selector(args: TrainingArguments) -> str | None:
+def (args: TrainingArguments) -> str | None:
     if args.device.type != "cuda":
         return None
     import torch
@@ -285,25 +278,59 @@ def _gpu_selector(args: TrainingArguments) -> str | None:
 
 def main() -> None:
     args = _parse_args()
+    if args.command == "eval":
+        from smslab.evaluation import evaluate_and_save
+
+        evaluate_and_save(args.run_dir.resolve())
+        return
+    if args.command == "check" and args.check == "dataset":
+        from scripts.check_dataset import check_dataset
+
+        check_dataset(args.dataset)
+        print("PASS: CSV header contains text and label")
+        return
+
+    config = AutoConfig.from_pretrained(args.model, local_files_only=True)
+    match config.model_type:
+        case "modernbert":
+            architecture = mmbert
+        case "bert":
+            architecture = bert
+        case "albert":
+            architecture = albert
+        case _:
+            raise ValueError(f"Unsupported model type: {config.model_type}")
+
     if args.command == "check":
         from scripts.main import run_check
 
-        run_check(args)
+        run_check(
+            args, architecture.build_lora_classifier, config.max_position_embeddings
+        )
         return
 
+    match args.training_mode:
+        case "head-only":
+            model_builder = architecture.build_head_only_classifier
+        case "lora":
+            model_builder = architecture.build_lora_classifier
+        case "full":
+            model_builder = architecture.build_sequence_classifier
+
     run_dir = args.run_dir.resolve()
-    if args.command == "train":
-        with log_errors(run_dir, "Training"):
-            _train(args, run_dir)
-        if not args.eval:
-            return
+    with log_errors(run_dir, "Training"):
+        _train(args, run_dir, model_builder)
+    if args.eval:
+        from smslab.evaluation import evaluate_and_save
 
-    from smslab.evaluation import evaluate_and_save
-
-    evaluate_and_save(run_dir)
+        evaluate_and_save(run_dir)
 
 
-def _train(args: argparse.Namespace, run_dir: Path) -> None:
+def _train(
+    args: argparse.Namespace,
+    run_dir: Path,
+    model_builder: Callable[[ModelConfig], Module],
+) -> None:
     model_config, optimizer_config, training_config = _resolve_configs(args)
 
     set_seed(training_config.seed)
@@ -311,7 +338,7 @@ def _train(args: argparse.Namespace, run_dir: Path) -> None:
     splits = split_dataset(dataset, seed=training_config.seed)
 
     tokenizer = build_tokenizer(model_config.model_path)
-    model = MODEL_BUILDERS[args.training_mode](model_config)
+    model = model_builder(model_config)
 
     training_args = _build_training_arguments(
         run_dir, optimizer_config, training_config, args.precision

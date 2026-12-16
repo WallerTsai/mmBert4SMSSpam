@@ -1,7 +1,7 @@
 from argparse import Namespace
+from collections.abc import Callable
 
 import torch
-from transformers import ModernBertConfig
 
 from scripts.check_dataset import check_dataset
 from scripts.check_model_forward import check_model_forward
@@ -12,26 +12,24 @@ from smslab.data_pipeline.tokenization import (
     build_tokenizer,
     tokenize_texts,
 )
-from smslab.modeling import (
-    ModelConfig,
-    build_mmbert_sequence_classifier_for_lora_training,
-)
+from smslab.modeling.config import ModelConfig
 
 
-def run_check(args: Namespace) -> None:
+def run_check(
+    args: Namespace,
+    model_builder: Callable[[ModelConfig], torch.nn.Module],
+    max_length: int,
+) -> None:
     if args.check != "forward":
         check_dataset(args.dataset)
         print("PASS: CSV header contains text and label")
-        if args.check == "dataset":
-            return
 
     tokenizer = build_tokenizer(str(args.model))
     if args.check == "forward":
         texts = [get_longest_text(args.dataset), "这是一条合成测试短信。"]
     else:
         dataset = load_sms_dataset(args.dataset)
-        config = ModernBertConfig.from_pretrained(args.model, local_files_only=True)
-        check_token_lengths(tokenizer, dataset, config.max_position_embeddings)
+        check_token_lengths(tokenizer, dataset, max_length)
         if args.check == "token-lengths":
             return
 
@@ -45,5 +43,5 @@ def run_check(args: Namespace) -> None:
 
     torch.manual_seed(args.seed)
     model_config = ModelConfig(model_path=str(args.model))
-    model = build_mmbert_sequence_classifier_for_lora_training(model_config)
+    model = model_builder(model_config)
     check_model_forward(model, inputs)
