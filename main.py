@@ -266,7 +266,7 @@ def _build_callbacks(
     ]
 
 
-def (args: TrainingArguments) -> str | None:
+def _gpu_selector(args: TrainingArguments) -> str | None:
     if args.device.type != "cuda":
         return None
     import torch
