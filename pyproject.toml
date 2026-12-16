@@ -1,6 +1,6 @@
 [project]
 name = "smslab"
-version = "0.2.0"
+version = "0.3.0"
 description = "LoRA fine-tuning of mmBERT for binary SMS spam classification"
 readme = "README.md"
 authors = [
@@ -21,6 +21,15 @@ dependencies = [
 [project.optional-dependencies]
 monitor-nvidia = ["nvidia-ml-py>=13.620.70"]
 monitor-amd = ["amdsmi>=27.2.0,<28; sys_platform == 'linux'"]
+
+[dependency-groups]
+# mmBERT uses only the project's core dependencies.
+mmbert = []
+all = [
+    { include-group = "mmbert" },
+    "protobuf>=7.37.0",
+    "sentencepiece>=0.2.3",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
