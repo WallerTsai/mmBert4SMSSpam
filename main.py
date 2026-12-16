@@ -1,9 +1,7 @@
 import argparse
 from contextlib import nullcontext
-from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
-from typing import TypedDict
 from uuid import uuid4
 
 from transformers import TrainerCallback, TrainingArguments, set_seed
@@ -34,42 +32,23 @@ MODEL_BUILDERS = {
     "full": build_mmbert_sequence_classifier,
 }
 
-
-class _ExperimentPreset(TypedDict):
-    training_mode: str
-    dataset: Path
-    model_config: ModelConfig
-    optimizer_config: OptimizerConfig
-    training_config: TrainingConfig
-
-
-EXPERIMENT_PRESETS: dict[str, _ExperimentPreset] = {
-    "lora": {
-        "training_mode": "lora",
-        "dataset": Path("datasets/dataset_01.csv"),
-        "model_config": ModelConfig(model_path="models/mmbert-small"),
-        "optimizer_config": OptimizerConfig(),
-        "training_config": TrainingConfig(),
-    },
-    "head-only": {
-        "training_mode": "head-only",
-        "dataset": Path("datasets/dataset_01.csv"),
-        "model_config": ModelConfig(model_path="models/mmbert-small"),
-        "optimizer_config": OptimizerConfig(),
-        "training_config": TrainingConfig(),
-    },
-    "full": {
-        "training_mode": "full",
-        "dataset": Path("datasets/dataset_01.csv"),
-        "model_config": ModelConfig(model_path="models/mmbert-small"),
-        "optimizer_config": OptimizerConfig(),
-        "training_config": TrainingConfig(),
-    },
-}
+def _add_input_args(parser: argparse.ArgumentParser, *, require_model: bool) -> None:
+    parser.add_argument(
+        "--dataset",
+        type=Path,
+        required=True,
+        help="Path to a cleaned UTF-8 CSV with text and label columns.",
+    )
+    parser.add_argument(
+        "--model",
+        type=Path,
+        required=require_model,
+        help="Path to the local model and tokenizer directory.",
+    )
 
 
 def _add_check_args(parser: argparse.ArgumentParser) -> None:
-    preset = EXPERIMENT_PRESETS["lora"]
+    _add_input_args(parser, require_model=False)
     parser.add_argument(
         "check",
         nargs="?",
@@ -78,36 +57,8 @@ def _add_check_args(parser: argparse.ArgumentParser) -> None:
         help="Run all checks (pipeline), check CSV columns, scan token lengths, or test a model forward pass.",
     )
     parser.add_argument(
-        "--dataset", type=Path, default=preset["dataset"], help="Cleaned UTF-8 CSV."
-    )
-    parser.add_argument(
-        "--model",
-        type=Path,
-        default=preset["model_config"].model_path,
-        help="Local model directory.",
-    )
-    parser.add_argument(
         "--seed", type=int, default=1024, help="Split and initialization seed."
     )
-
-
-def _preset_help() -> str:
-    lines = ["Experiment presets (explicit options override these values)"]
-    for name, preset in EXPERIMENT_PRESETS.items():
-        model = preset["model_config"]
-        train = preset["training_config"]
-        optim = preset["optimizer_config"]
-        lines.extend(
-            [
-                f"  {name} (mode={preset['training_mode']})",
-                f"    model={model.model_path}",
-                f"    dataset={preset['dataset']}",
-                f"    epochs={train.num_train_epochs:g}, batch={train.per_device_train_batch_size}, "
-                f"eval batch={train.per_device_eval_batch_size}, seed={train.seed}",
-                f"    optimizer={optim.optim}, lr={optim.learning_rate:g}, weight decay={optim.weight_decay:g}",
-            ]
-        )
-    return "\n".join(lines)
 
 
 def _add_train_args(parser: argparse.ArgumentParser) -> None:
@@ -123,26 +74,12 @@ def _add_train_args(parser: argparse.ArgumentParser) -> None:
         default=False,
         help="Evaluate the best checkpoint on the test split after successful training.",
     )
-    parser.add_argument(
-        "--preset",
-        choices=EXPERIMENT_PRESETS,
-        default="lora",
-        help="Starting configuration (default: %(default)s).",
-    )
-    parser.add_argument(
-        "--dataset",
-        type=Path,
-        help="Cleaned UTF-8 CSV with text and label columns (0=normal, 1=spam).",
-    )
-    parser.add_argument(
-        "--model",
-        type=Path,
-        help="Local directory containing the model and tokenizer files.",
-    )
+    _add_input_args(parser, require_model=True)
     parser.add_argument(
         "--training-mode",
-        choices=MODEL_BUILDERS,
-        help="Train only the full classification head, or LoRA plus the full head.",
+        required=True,
+        choices=["head-only", "lora", "full"],
+        help="Train the classification head, LoRA plus the head, or all parameters.",
     )
     parser.add_argument(
         "--resume-from-checkpoint",
@@ -209,14 +146,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     _add_check_args(check)
 
-    # Omitted CLI options must not overwrite preset values.
+    # Omitted training overrides keep the defaults in the configuration classes.
     train = commands.add_parser(
         "train",
         help="Train a classifier.",
         argument_default=argparse.SUPPRESS,
         allow_abbrev=False,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=_preset_help(),
     )
     _add_train_args(train)
 
@@ -239,22 +174,18 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         train.error(
             "Run metadata already exists; choose a new --run-dir or resume explicitly"
         )
+    if args.command == "check" and args.check != "dataset" and args.model is None:
+        check.error("--model is required except for check dataset")
     return args
 
 
 def _resolve_configs(
     args: argparse.Namespace,
 ) -> tuple[ModelConfig, OptimizerConfig, TrainingConfig]:
-    """Apply CLI overrides to fresh preset configs and fill runtime defaults."""
-    preset = deepcopy(EXPERIMENT_PRESETS[args.preset])
-    model_config = preset["model_config"]
-    optimizer_config = preset["optimizer_config"]
-    training_config = preset["training_config"]
-
-    args.dataset = getattr(args, "dataset", preset["dataset"])
-    args.training_mode = getattr(args, "training_mode", preset["training_mode"])
-    args.model = getattr(args, "model", Path(model_config.model_path))
-    model_config.model_path = str(args.model.resolve())
+    """Apply CLI overrides to fresh experiment configs."""
+    model_config = ModelConfig(model_path=str(args.model.resolve()))
+    optimizer_config = OptimizerConfig()
+    training_config = TrainingConfig()
     training_config.seed = getattr(args, "seed", training_config.seed)
     training_config.num_train_epochs = getattr(
         args, "epochs", training_config.num_train_epochs
@@ -322,7 +253,6 @@ def _build_callbacks(
     session_id: str,
 ) -> list[TrainerCallback]:
     experiment_config = {
-        "preset": args.preset,
         "training_mode": args.training_mode,
         "model_config": asdict(model_config),
         "dataset_path": str(args.dataset.resolve()),
