@@ -47,6 +47,7 @@ def load_model(
     model = AutoModelForSequenceClassification.from_pretrained(
         source,
         config=config,
+        dtype=config.dtype,
         attn_implementation=attn_implementation,
         local_files_only=True,
     )

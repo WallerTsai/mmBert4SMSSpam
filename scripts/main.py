@@ -42,6 +42,6 @@ def run_check(
     inputs = tokenize_texts(tokenizer, texts)
 
     torch.manual_seed(args.seed)
-    model_config = ModelConfig(model_path=str(args.model))
+    model_config = ModelConfig(model_path=str(args.model), model_dtype=args.model_dtype)
     model = model_builder(model_config)
     check_model_forward(model, inputs)

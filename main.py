@@ -17,7 +17,7 @@ from smslab.data_pipeline.splitting import split_dataset
 from smslab.data_pipeline.tokenization import build_tokenizer
 from smslab.error_log import log_errors, preserve_error
 from smslab.modeling import albert, bert, mmbert
-from smslab.modeling.config import ModelConfig
+from smslab.modeling.config import MODEL_DTYPES, ModelConfig
 from smslab.monitoring.config import MonitorConfig
 from smslab.monitoring.monitor import monitoring
 from smslab.monitoring.trainer import TrainingObserver
@@ -37,6 +37,12 @@ def _add_input_args(parser: argparse.ArgumentParser, *, require_model: bool) -> 
         type=Path,
         required=require_model,
         help="Path to the local model and tokenizer directory.",
+    )
+    parser.add_argument(
+        "--model-dtype",
+        choices=MODEL_DTYPES,
+        default=ModelConfig.model_dtype,
+        help="Model parameter dtype (default: %(default)s).",
     )
 
 
@@ -94,10 +100,10 @@ def _add_train_args(parser: argparse.ArgumentParser) -> None:
     training.add_argument("--weight-decay", type=float, help="Optimizer weight decay.")
     training.add_argument("--optim", help="TrainingArguments.optim identifier.")
     training.add_argument(
-        "--precision",
-        choices=["fp32", "bf16", "fp16"],
-        default="fp32",
-        help="Training precision (default: %(default)s).",
+        "--mixed-precision",
+        choices=["no", "bf16", "fp16"],
+        default="no",
+        help="Automatic mixed precision (default: %(default)s).",
     )
     training.add_argument(
         "--logging-steps", type=int, help="Log metrics every N optimizer steps."
@@ -176,7 +182,9 @@ def _resolve_configs(
     args: argparse.Namespace,
 ) -> tuple[ModelConfig, OptimizerConfig, TrainingConfig]:
     """Apply CLI overrides to fresh experiment configs."""
-    model_config = ModelConfig(model_path=str(args.model.resolve()))
+    model_config = ModelConfig(
+        model_path=str(args.model.resolve()), model_dtype=args.model_dtype
+    )
     optimizer_config = OptimizerConfig()
     training_config = TrainingConfig()
     training_config.seed = getattr(args, "seed", training_config.seed)
@@ -206,12 +214,12 @@ def _build_training_arguments(
     run_dir: Path,
     optimizer_config: OptimizerConfig,
     training_config: TrainingConfig,
-    precision: str,
+    mixed_precision: str,
 ) -> TrainingArguments:
-    return TrainingArguments(
+    args = TrainingArguments(
         output_dir=str(run_dir / "checkpoints"),
-        bf16=precision == "bf16",
-        fp16=precision == "fp16",
+        bf16=mixed_precision == "bf16",
+        fp16=mixed_precision == "fp16",
         num_train_epochs=training_config.num_train_epochs,
         per_device_train_batch_size=training_config.per_device_train_batch_size,
         per_device_eval_batch_size=training_config.per_device_eval_batch_size,
@@ -235,6 +243,9 @@ def _build_training_arguments(
         logging_nan_inf_filter=training_config.logging_nan_inf_filter,
         report_to=training_config.report_to,
     )
+    # TrainingArguments otherwise inherits ACCELERATE_MIXED_PRECISION for "no".
+    args.mixed_precision = mixed_precision
+    return args
 
 
 def _build_callbacks(
@@ -247,6 +258,7 @@ def _build_callbacks(
 ) -> list[TrainerCallback]:
     experiment_config = {
         "training_mode": args.training_mode,
+        "mixed_precision": args.mixed_precision,
         "model_config": asdict(model_config),
         "dataset_path": str(args.dataset.resolve()),
         "datasets": {
@@ -341,7 +353,7 @@ def _train(
     model = model_builder(model_config)
 
     training_args = _build_training_arguments(
-        run_dir, optimizer_config, training_config, args.precision
+        run_dir, optimizer_config, training_config, args.mixed_precision
     )
     session_id = uuid4().hex
     callbacks = _build_callbacks(
